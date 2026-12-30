@@ -6,7 +6,6 @@ import android.os.*
 import android.provider.MediaStore
 import android.util.Size
 import android.graphics.Bitmap
-import android.widget.VideoView
 import androidx.activity.*
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
@@ -118,23 +117,24 @@ class Main : ComponentActivity() {
     }
 }
 
-private val cache = object : android.util.LruCache<Uri,Bitmap>(32000) {
-    override fun sizeOf(key:Uri,value:Bitmap) = value.byteCount/1024
+private val cache = object : android.util.LruCache<String,Bitmap>(32000) {
+    override fun sizeOf(key:String,value:Bitmap) = value.byteCount/1024
 }
-@Composable fun cover(song:Song): Bitmap? {
+@Composable fun cover(song:Song,px:Int=1000): Bitmap? {
     val resolver = LocalContext.current.contentResolver
-    return key(song.uri) {
-        produceState(cache.get(song.uri)) {
+    val cacheKey = "$px:${song.uri}"
+    return key(cacheKey) {
+        produceState(cache.get(cacheKey)) {
             if (value==null) value = withContext(Dispatchers.IO) {
-                runCatching { resolver.loadThumbnail(song.uri, Size(1000,1000),null) }
-                    .getOrNull()?.also { cache.put(song.uri,it) }
+                runCatching { resolver.loadThumbnail(song.uri, Size(px,px),null) }
+                    .getOrNull()?.also { cache.put(cacheKey,it) }
             }
         }.value
     }
 }
 
-@Composable fun Art(song:Song,m:Modifier) {
-    val bitmap = cover(song)
+@Composable fun Art(song:Song,m:Modifier,large:Boolean=false) {
+    val bitmap = cover(song,if(large) 1000 else 160)
     Box(m.background(Brush.linearGradient(listOf(Color(0xff7b505a),Color(0xff282339)))),Alignment.Center) {
         if (bitmap!=null) Image(bitmap.asImageBitmap(),song.album,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
         else Icon(Icons.Rounded.MusicNote,null,Modifier.fillMaxSize(.32f))
@@ -232,7 +232,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     val id = song.uri.toString()
     val favorite = remember(id,revision) { prefs.getBoolean(id,false) }
     val video = remember(id,revision) { prefs.getString("clip$id",null) }
-    var target by remember { mutableStateOf("") }
+    var target by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val pick = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if(uri!=null) runCatching {
             context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -278,7 +278,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { i ->
-            if(pager.currentPage==i && i!=index && expanded) select(i)
+            if(pager.currentPage==i && i!=index && expanded && pager.isScrollInProgress.not()) select(i)
         }
     }
     BackHandler(options || up || expanded || query.isNotEmpty()) {
@@ -394,25 +394,24 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val y=miniY+8.dp+((if(full) 0.dp else (controlsY+top-artSize)/2)-miniY-8.dp)*f*(1-q) -
             (miniY+8.dp)*q
         val x=22.dp*(1-f)+(width-size)/2*f
-        HorizontalPager(pager,Modifier.offset(x,y).size(size).then(slide),pageSpacing=20.dp,
+        HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size).then(slide),
+            contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
+            pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
             userScrollEnabled=expanded && !up,beyondViewportPageCount=1) { i ->
             val s=queue.getOrNull(i) ?: return@HorizontalPager
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(if(full) 10.dp*(1-f) else (10.dp+9.dp*f)*(1-q)))
+            Box(Modifier.fillMaxSize().then(if(full && q==0f) Modifier
+                .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(Brush.verticalGradient(0f to Color.Black,.70f to Color.Black,1f to Color.Transparent),blendMode=BlendMode.DstIn)
+                } else Modifier).clip(RoundedCornerShape(if(full) 10.dp*(1-f) else (10.dp+9.dp*f)*(1-q)))
                 .clickable { if(!expanded) expanded=true else if(up) up=false }) {
-                Art(s,Modifier.fillMaxSize())
+                Art(s,Modifier.fillMaxSize(),true)
                 if(s==song && video!=null && f==1f) key(video) {
-                    AndroidView(factory={ c -> VideoView(c).apply {
-                        setOnPreparedListener { mp ->
-                            mp.isLooping=true; mp.setVolume(0f,0f)
-                            if(p.isPlaying) start() else seekTo(1)
-                        }
-                        setOnErrorListener { _,_,_-> visibility=android.view.View.INVISIBLE;true }
-                        setVideoURI(Uri.parse(video))
-                    } },modifier=Modifier.fillMaxSize(),onRelease={ it.stopPlayback() },
-                        update={ if(playing) it.start() else it.pause() })
+                    MotionCover(video,playing)
                 }
-                if(full || q>0) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(Color.Transparent,Color.Transparent,Color.Black.copy(.8f*q),Color.Black.copy(.92f)))))
+                if(q>0) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    listOf(Color.Transparent,Color.Transparent,Color.Black.copy(.8f*q),if(q>0) Color.Black.copy(.92f) else Color.Transparent))))
             }
         }
 
@@ -525,4 +524,45 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             if(video!=null) TextButton({prefs.edit().remove("clip$id").apply();revision++}) { Text("Lepas video artwork") }
         }
     }
+}
+
+@Composable fun MotionCover(uri:String,playing:Boolean) {
+    val active by rememberUpdatedState(playing)
+    val mp=remember(uri) { android.media.MediaPlayer() }
+    var ready by remember { mutableStateOf(false) }
+    DisposableEffect(mp) { onDispose { mp.release() } }
+    LaunchedEffect(ready,playing) {
+        if(ready) { if(playing) mp.start() else mp.pause() }
+    }
+    AndroidView(modifier=Modifier.fillMaxSize(),factory={ context ->
+        android.view.TextureView(context).apply {
+            isOpaque=false
+            surfaceTextureListener=object:android.view.TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(s:android.graphics.SurfaceTexture,w:Int,h:Int) {
+                    runCatching {
+                        mp.reset()
+                        val surface=android.view.Surface(s)
+                        mp.setSurface(surface)
+                        surface.release()
+                        mp.setVolume(0f,0f)
+                        mp.setDataSource(context,Uri.parse(uri))
+                        mp.setOnErrorListener { _,_,_-> ready=false;alpha=0f;true }
+                        mp.setOnPreparedListener {
+                            it.isLooping=true
+                            ready=true
+                            if(active) it.start() else it.seekTo(1)
+                        }
+                        mp.prepareAsync()
+                    }.onFailure { alpha=0f }
+                }
+                override fun onSurfaceTextureDestroyed(s:android.graphics.SurfaceTexture):Boolean {
+                    ready=false
+                    runCatching { mp.reset() }
+                    return true
+                }
+                override fun onSurfaceTextureSizeChanged(s:android.graphics.SurfaceTexture,w:Int,h:Int) {}
+                override fun onSurfaceTextureUpdated(s:android.graphics.SurfaceTexture) {}
+            }
+        }
+    })
 }
