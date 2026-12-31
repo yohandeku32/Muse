@@ -1,0 +1,120 @@
+name: Check signed Muse 0.4.0
+on:
+  push:
+    branches: [test/signed-040]
+    paths: ['.github/workflows/test-040.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/test/signed-040'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: Muse-unsigned
+          run-id: 52965627619
+          github-token: ${{ github.token }}
+          path: build-input
+      - name: Verify offline signature and publish identical bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.0.apk
+          echo '57dd78f2e6fa3aa3712e85ab32128dffc7475aefd1e083323c4f8963043b0630  build-input/unsigned.apk' | sha256sum -c -
+          git diff --exit-code 0b5083b677e0e66370d6ecd2910fe76ea0ace5c9 HEAD -- app settings.gradle
+          python3 ci/assemble_signed.py build-input/unsigned.apk ci/v0.4.0.signature.json "$apk"
+          echo "bf99e3cb1ff09a8811b8bc324fd80de9b7acc6c86c5101732b72ec969a72a1ed  $apk" | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > verification
+          cat verification
+          grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb' verification
+          "$sdk/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='24' versionName='0.4.0'" metadata
+          if grep -q 'application-debuggable' metadata; then exit 1; fi
+      - run: |
+          sudo chmod 666 /dev/kvm
+          python3 - <<'PY'
+          import wave
+          with wave.open('silent.wav','w') as w:
+              w.setparams((1,2,44100,0,'NONE','NONE'))
+              w.writeframes(bytes(44100*2*150))
+          PY
+          cat > smoke.py <<'PY'
+          import subprocess as sp, time, re, xml.etree.ElementTree as ET
+          def shell(s):
+              return sp.check_output(['adb','shell',s],text=True)
+          def button():
+              shell('uiautomator dump /sdcard/view.xml')
+              tree=ET.fromstring(shell('cat /sdcard/view.xml'))
+              for node in tree.iter('node'):
+                  if node.get('content-desc')=='Play / Pause':
+                      l,t,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+                      return (l+r)//2,(t+b)//2
+              print([node.get('content-desc') for node in tree.iter('node')])
+              raise AssertionError('Missing mini control')
+          def check(expected):
+              time.sleep(1.2)
+              info=shell('dumpsys media_session')
+              lines=[l for l in info.splitlines() if 'PlaybackState {' in l]
+              print(lines,flush=True)
+              assert any(re.search('state=(?:'+expected+')',l) for l in lines)
+          sp.check_call(['adb','install','-g','Muse-v0.4.0.apk'])
+          shell('wm size 720x1560; wm density 320')
+          sp.check_call(['adb','push','silent.wav','/sdcard/Music/silent.wav'])
+          shell('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/silent.wav')
+          time.sleep(5)
+          shell('am start -W -n com.yohandeku.muse/.Main')
+          time.sleep(6)
+          x,y=button()
+          print('mini',x,y,flush=True)
+          def taps(n):
+              a=time.monotonic()
+              shell('; '.join([f'input tap {x} {y}']*n))
+              print('taps',n,'elapsed',time.monotonic()-a,flush=True)
+          taps(1)
+          check('PLAYING|3')
+          taps(10)
+          check('PLAYING|3')
+          taps(9)
+          check('PAUSED|2')
+          taps(11)
+          check('PLAYING|3')
+          shell(f'input swipe 200 {y} 200 200 350')
+          time.sleep(1.5)
+          check('PLAYING|3')
+          def label(value):
+              shell('uiautomator dump /sdcard/muse.xml')
+              root=ET.fromstring(shell('cat /sdcard/muse.xml'))
+              for node in root.iter('node'):
+                  if value in node.get('text',''):
+                      print('Queue matched',node.get('text'),flush=True)
+                      l,t,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+                      return (t+b)//2
+              raise AssertionError(value+' was not visible')
+          header=label('Up Next')
+          shell(f'input swipe 320 {header} 320 440 400')
+          time.sleep(1.5)
+          label(' lagu')
+          check('PLAYING|3')
+          shell('input keyevent 4')
+          time.sleep(1.5)
+          shell('input swipe 300 350 300 1420 400')
+          time.sleep(1.5)
+          assert button()==(x,y)
+          check('PLAYING|3')
+          assert 'FATAL EXCEPTION' not in shell('logcat -d -b crash')
+          PY
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          disable-animations: false
+          arch: x86_64
+          script: python3 smoke.py
