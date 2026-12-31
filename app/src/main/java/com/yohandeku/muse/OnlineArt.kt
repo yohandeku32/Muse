@@ -13,7 +13,7 @@ import kotlinx.coroutines.CancellationException
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun OnlineArt(song: Song, playing: Boolean) {
+internal fun MotionArt(song: Song, local: String?) {
     val context = LocalContext.current.applicationContext
     var foreground by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
@@ -21,6 +21,10 @@ internal fun OnlineArt(song: Song, playing: Boolean) {
         onPauseOrDispose { foreground=false }
     }
     if (!foreground) return
+    if(local!=null) {
+        ArtworkLoop(local,false)
+        return
+    }
     val url by produceState<String?>(null,song) {
         try {
             val found = AppleMusicAnimatedArtworkLoader.loadAnimatedArtworkUrl(context,song)
@@ -29,10 +33,17 @@ internal fun OnlineArt(song: Song, playing: Boolean) {
         } catch(e:CancellationException) { throw e }
         catch(_:Exception) { value=null }
     }
-    val stream=url ?: return
+    url?.let { ArtworkLoop(it,true) }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun ArtworkLoop(stream:String, remote:Boolean) { 
+    val context=LocalContext.current.applicationContext
     val player=remember(stream) {
         val builder=ExoPlayer.Builder(context)
-        AppleTallVideoCache.mediaSourceFactory(context)?.let { builder.setMediaSourceFactory(it) }
+        if(remote) AppleTallVideoCache.mediaSourceFactory(context)?.let { builder.setMediaSourceFactory(it) }
+        builder.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
         builder.build().apply {
             volume=0f
             trackSelectionParameters=trackSelectionParameters.buildUpon()
@@ -50,20 +61,21 @@ internal fun OnlineArt(song: Song, playing: Boolean) {
             override fun onRenderedFirstFrame() { ready=true }
             override fun onPlayerError(error:PlaybackException) {
                 ready=false
-                AppleMusicAnimatedArtworkLoader.nextPlaybackUrl(stream)
+                if(remote) AppleMusicAnimatedArtworkLoader.nextPlaybackUrl(stream)
             }
         })
         val item=MediaItem.Builder().setUri(stream)
         if(stream.substringBefore('?').endsWith(".m3u8",true)) item.setMimeType(MimeTypes.APPLICATION_M3U8)
         player.setMediaItem(item.build())
+        player.playWhenReady=true
         player.prepare()
         onDispose { player.release() }
     }
-    SideEffect { player.playWhenReady=playing }
+    val matrix=remember { android.graphics.Matrix() }
     fun crop(view:TextureView, aspect:Float) {
         if(view.width<=0 || view.height<=0 || aspect<=0f) return
         val scale=aspect*view.height/view.width
-        view.setTransform(android.graphics.Matrix().apply {
+        view.setTransform(matrix.apply {
             setScale(maxOf(1f,scale),maxOf(1f,1f/scale),view.width/2f,view.height/2f)
         })
     }
@@ -74,7 +86,10 @@ internal fun OnlineArt(song: Song, playing: Boolean) {
             player.setVideoTextureView(this)
         }
     },modifier=Modifier.fillMaxSize(),update={ view ->
-        crop(view,ratio)
+        if(view.tag!=ratio) {
+            view.tag=ratio
+            crop(view,ratio)
+        }
         if(ready && view.alpha==0f) view.animate().alpha(1f).setDuration(240).start()
         if(!ready) { view.animate().cancel();view.alpha=0f }
     })
