@@ -921,17 +921,19 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
 
         val density=LocalDensity.current.density
+        // Keep gesture input outside animated layers so the moving artwork never rescales drag deltas.
         val slide = Modifier.draggable(rememberDraggableState { delta ->
             open.drag(delta,(h*.80f).coerceAtLeast(1f))
         }, Orientation.Vertical,enabled=!up && sheet.value==0f,onDragStopped={ v ->
             expanded=open.release(v/density,h*.80f/density)
         })
         if(!opened) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
+            .then(slide)
             .graphicsLayer {
                 translationY=-76.dp.toPx()*open.value
                 alpha=(1f-open.value*2f).coerceIn(0f,1f)
             }.clip(CircleShape)
-            .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark))).then(slide)
+            .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark)))
             .clickable { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end=10.dp)) {
                 Text(song.title,fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -992,6 +994,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val fadeHeight=(displayWidth+(controlsY+16.dp-width)*mode*(1f-q))*(width/displayWidth)
         if(closed) Art(song,Modifier.offset(26.dp,miniY+8.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
         if(!closed || warm) HorizontalPager(pager,Modifier.fillMaxWidth().height(surfaceHeight)
+            .then(if(closed) Modifier else slide)
             .graphicsLayer {
                 val progress=open.value
                 transformOrigin=TransformOrigin(0f,0f)
@@ -1022,7 +1025,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         1f to Color.Black.copy(alpha=edgeAlpha),
                         endY=fadeHeight.toPx().coerceAtLeast(1f)
                     ),blendMode=BlendMode.DstIn)
-                } else Modifier).then(slide)
+                } else Modifier)
                 .clickable { if(!expanded) expanded=true else if(up) up=false else {
                     full=!full;prefs.edit().putBoolean("full",full).apply()
                 } }) {
