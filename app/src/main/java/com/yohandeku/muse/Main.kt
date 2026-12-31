@@ -59,7 +59,7 @@ class Playback : MediaSessionService() {
     }
 }
 
-data class Song(val uri: Uri, val title: String, val artist: String, val album: String) {
+data class Song(val uri: Uri, val title: String, val artist: String, val album: String, val duration:Long=0L) {
     fun item() = MediaItem.Builder().setMediaId(uri.toString()).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
             .setAlbumTitle(album).setArtworkUri(uri).build()).build()
@@ -67,10 +67,10 @@ data class Song(val uri: Uri, val title: String, val artist: String, val album: 
 
 fun Context.scan() = buildList {
     val base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-    contentResolver.query(base, arrayOf("_id","title","artist","album"),
+    contentResolver.query(base, arrayOf("_id","title","artist","album","duration"),
         "is_music != 0 AND duration >= 30000", null, "date_added DESC")?.use {
         while (it.moveToNext()) add(Song(ContentUris.withAppendedId(base,it.getLong(0)),
-            it.getString(1) ?: "Untitled",it.getString(2) ?: "Unknown",it.getString(3) ?: ""))
+            it.getString(1) ?: "Untitled",it.getString(2) ?: "Unknown",it.getString(3) ?: "",it.getLong(4)))
     }
 }
 
@@ -283,7 +283,7 @@ private fun Modifier.playbackBounce(source: MutableInteractionSource): Modifier 
     Column(mod) {
         val title=song.title.substringBefore(" (")
         Text(if(small) song.title else title,fontSize=if(small) 15.sp else (28f-13f*collapse).sp,
-            overflow=TextOverflow.Ellipsis,color=Color.White,lineHeight=30.sp,
+            overflow=TextOverflow.Ellipsis,color=Color.White,lineHeight=if(small) 19.sp else 30.sp,
             fontWeight=FontWeight.Bold,maxLines=1)
         if(!small && title!=song.title && collapse<1f) Text(song.title.substringAfter(" (").removeSuffix(")"),
             modifier=Modifier.height(22.dp*(1f-collapse)).alpha(1f-collapse),fontSize=19.sp,lineHeight=22.sp,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
@@ -487,19 +487,19 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     val open = remember { Animatable(0f) }
     val sheet = remember { Animatable(0f) }
     fun settle() {
-        scope.launch { open.animateTo(if(expanded) 1f else 0f,tween(330)) }
+        scope.launch { open.animateTo(if(expanded) 1f else 0f,spring(dampingRatio=1f,stiffness=380f)) }
         scope.launch { sheet.animateTo(if(up) 1f else 0f,tween(330)) }
     }
     LaunchedEffect(expanded,up) { settle() }
-    val tabs=listOf("Home","Baru","Album","Koleksi","Cari")
-    val icons=listOf(Icons.Rounded.Home,Icons.Rounded.GridView,Icons.Rounded.Album,
-        Icons.Rounded.LibraryMusic,Icons.Rounded.Search)
+    val tabs=listOf("Home","Songs","Albums","Artists","Search")
+    val icons=listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
+        Icons.Rounded.Person,Icons.Rounded.Search)
     val shown = remember(page,query,library,revision) {
         when(page) {
             0 -> library.sortedByDescending { prefs.getBoolean(it.uri.toString(),false) }
-            1 -> library.take(50)
+            1 -> library.sortedBy { it.title.lowercase() }
             2 -> library.sortedBy { it.album }
-            3 -> library.sortedBy { it.title.lowercase() }
+            3 -> library.sortedBy { it.artist }
             else -> library.filter { (it.title+" "+it.artist+" "+it.album).contains(query,true) }
         }
     }
@@ -509,98 +509,139 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val h=constraints.maxHeight.toFloat()
         val top=WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
         val bottom=WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
-        val f=open.value
+        val f=open.value.coerceIn(0f,1f)
         val q=sheet.value
-        val navHeight=80.dp+bottom
-        val miniY=height-navHeight-68.dp
-        if(f<1f) {
-            Box(Modifier.fillMaxSize().background(Brush.radialGradient(
-                listOf(lerp(dark,accent,.25f),Color.Transparent),
-                center=androidx.compose.ui.geometry.Offset(constraints.maxWidth*.67f,0f),
-                radius=constraints.maxWidth*.86f)))
+        val miniY=height-bottom-148.dp
+        fun startTrack(i:Int) {
+            if(i !in shown.indices) return
+            if(queue!=shown) {
+                queue=shown
+                index=i
+                p.setMediaItems(shown.map { it.item() },i,0L)
+                p.prepare()
+                p.play()
+            } else select(i)
+            expanded=true
         }
-        if(f<1f) Column(Modifier.safeDrawingPadding().padding(horizontal=16.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                if(page==0) Image(androidx.compose.ui.res.painterResource(R.drawable.muse),null,
-                    Modifier.padding(end=10.dp).size(43.dp).clip(RoundedCornerShape(11.dp)))
-                Text(if(page==0) "Muse" else tabs[page],Modifier.weight(1f).padding(vertical=18.dp),
-                    fontSize=34.sp,fontWeight=FontWeight.Bold)
-                Action(Icons.Rounded.Refresh,"Pindai ulang",scan)
+        if(f<1f) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=top)) {
+            Row(Modifier.padding(horizontal=18.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("MUSE",color=Color.LightGray,fontWeight=FontWeight.Bold,letterSpacing=2.sp,fontSize=12.sp)
+                    Text(tabs[page],fontSize=34.sp,lineHeight=40.sp,fontWeight=FontWeight.Bold)
+                }
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    Action(Icons.Rounded.Settings,"Settings") { menu=true }
+                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                        DropdownMenuItem(text={ Text("Pindai ulang") },onClick={menu=false;scan()})
+                        DropdownMenuItem(text={ Text(if(full) "Ambient" else "Immersive") },onClick={
+                            full=!full
+                            prefs.edit().putBoolean("full",full).apply()
+                            menu=false
+                        })
+                    }
+                }
             }
-            if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),
+            if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Lagu, album, artis")},singleLine=true,shape=CircleShape)
-            LazyColumn(Modifier.weight(1f)) {
-                if(page==0) item {
-                    val cards=recent.ifEmpty { library.take(6) }
-                    Text(if(recent.isEmpty()) "Baru ditambahkan" else "Terakhir diputar",
-                        fontWeight=FontWeight.Bold,fontSize=21.sp)
-                    LazyRow(horizontalArrangement=Arrangement.spacedBy(14.dp),
-                        modifier=Modifier.padding(vertical=14.dp)) {
-                        items(cards) { s->
-                            Column(Modifier.width((width-46.dp)/2).clickable {
-                                val i=shown.indexOf(s)
-                                if(i>=0) {
-                                    queue=shown;index=i
-                                    p.setMediaItems(shown.map { it.item() },i,0L)
-                                    p.prepare();p.play();expanded=true
+            key(page) {
+                LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+166.dp)) {
+                    if(page==0) {
+                        item {
+                            val cards=recent.ifEmpty { library.take(6) }
+                            LazyRow(contentPadding=PaddingValues(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                items(cards,key={it.uri.toString()}) { track ->
+                                    Box(Modifier.width(minOf(width*.88f,490.dp)).aspectRatio(1.78f)
+                                        .clip(RoundedCornerShape(18.dp)).clickable { startTrack(shown.indexOf(track)) }) {
+                                        Art(track,Modifier.fillMaxSize(),true)
+                                        Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                                            listOf(Color.Transparent,Color.Black.copy(.82f)))).padding(18.dp),Arrangement.Bottom) {
+                                            Text(if(recent.isEmpty()) "FROM YOUR LIBRARY" else "RECENTLY PLAYED",
+                                                fontSize=12.sp,letterSpacing=1.sp,fontWeight=FontWeight.Bold,color=Color.White)
+                                            Text(track.artist,fontWeight=FontWeight.Bold,fontSize=26.sp,lineHeight=30.sp,
+                                                color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        }
+                                    }
                                 }
-                            }) {
-                                Art(s,Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)),true)
-                                Info(s,Modifier.padding(top=7.dp),true)
                             }
+                            Row(Modifier.clickable { page=1 }.padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Text("Recently Added",fontSize=21.sp,fontWeight=FontWeight.Bold)
+                                Icon(Icons.Rounded.ChevronRight,null,tint=Color.Gray)
+                            }
+                            LazyRow(contentPadding=PaddingValues(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                items(library.take(20)) { track ->
+                                    Column(Modifier.width(minOf(width*.35f,180.dp)).clickable { startTrack(shown.indexOf(track)) }) {
+                                        Art(track,Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),true)
+                                        Info(track,Modifier.padding(top=6.dp),true)
+                                    }
+                                }
+                            }
+                            Text("Songs",Modifier.padding(16.dp),fontSize=21.sp,fontWeight=FontWeight.Bold)
                         }
                     }
-                    Text("Koleksi",fontWeight=FontWeight.Bold,fontSize=22.sp,
-                        modifier=Modifier.padding(vertical=6.dp))
-                }
-                itemsIndexed(shown,key={_,s->s.uri.toString()}) { i,s ->
-                    if(page==2 && shown.getOrNull(i-1)?.album!=s.album)
-                        Text(s.album,Modifier.padding(vertical=16.dp),color=tint,fontWeight=FontWeight.Bold)
-                    Row(Modifier.fillMaxWidth().clickable {
-                        if(queue!=shown) {
-                            queue=shown
-                            index=i
-                            p.setMediaItems(shown.map { it.item() },i,0L)
-                            p.prepare();p.play()
-                        } else select(i)
-                        expanded=true
-                    }.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Art(s,Modifier.size(54.dp).clip(RoundedCornerShape(9.dp)))
-                        Info(s,Modifier.weight(1f).padding(horizontal=12.dp),true)
-                        if(prefs.getBoolean(s.uri.toString(),false)) Icon(Icons.Rounded.Star,null,tint=tint)
-                        if(song==s) Icon(Icons.Rounded.GraphicEq,null,tint=tint)
+                    itemsIndexed(shown,key={_,s->s.uri.toString()}) { i,s ->
+                        val section=when(page) {
+                            2 -> s.album.takeIf { shown.getOrNull(i-1)?.album!=it }
+                            3 -> s.artist.takeIf { shown.getOrNull(i-1)?.artist!=it }
+                            else -> null
+                        }
+                        if(section!=null) Text(section,Modifier.padding(16.dp),color=tint,fontWeight=FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth().clickable { startTrack(i) }.padding(horizontal=18.dp,vertical=6.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Art(s,Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                            Info(s,Modifier.weight(1f).padding(horizontal=12.dp),true)
+                            if(prefs.getBoolean(s.uri.toString(),false)) Icon(Icons.Rounded.Star,null,tint=tint)
+                            if(song==s) Icon(Icons.Rounded.GraphicEq,null,tint=tint)
+                            if(s.duration>0) Text(time(s.duration),Modifier.padding(start=6.dp),fontSize=13.sp,color=Color.LightGray)
+                        }
                     }
                 }
             }
-            Spacer(Modifier.height(78.dp))
-            Row(Modifier.fillMaxWidth().height(60.dp).clip(CircleShape).background(lerp(dark,Color.White,.06f)),
-                Arrangement.SpaceEvenly,Alignment.CenterVertically) {
-                icons.forEachIndexed { i,icon ->
-                    Row(Modifier.clip(CircleShape).background(if(page==i) Color.White.copy(.15f) else Color.Transparent)
-                        .clickable { page=i;query="" }.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Icon(icon,tabs[i],Modifier.size(21.dp))
-                        if(page==i) Text(" "+tabs[i],fontSize=13.sp)
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
         }
+        val drop=(f/.24f).coerceIn(0f,1f)
+        if(drop<1f) Row(Modifier.align(Alignment.BottomCenter).padding(horizontal=10.dp)
+            .offset(y=(bottom+76.dp)*drop-bottom-8.dp).fillMaxWidth().height(60.dp)
+            .clip(CircleShape).background(Color(0xff212122)).padding(6.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            icons.forEachIndexed { i,icon ->
+                val active=page==i
+                val weight by animateFloatAsState(if(active) 2f else 1f,tween(220),label="Tab width")
+                Row(Modifier.weight(weight).fillMaxHeight().clip(CircleShape)
+                    .background(if(active) Color.White.copy(.17f) else Color.Transparent)
+                    .clickable { page=i;query="" },horizontalArrangement=Arrangement.Center,
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Icon(icon,tabs[i],Modifier.size(22.dp),tint=if(active) Color.White else Color.LightGray)
+                    if(active) Text(" "+tabs[i],fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+            }
+        }
+
         val slide = Modifier.draggable(rememberDraggableState { delta ->
             scope.launch { open.snapTo((open.value-delta/h).coerceIn(0f,1f)) }
         }, Orientation.Vertical,enabled=!up,onDragStopped={ v ->
             expanded=if(kotlin.math.abs(v)>450) v<0 else open.value>.5f
             settle()
         })
-        if(f<1f) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(65.dp)
-            .alpha(1-f).clip(RoundedCornerShape(22.dp)).background(Brush.horizontalGradient(listOf(dark,lerp(dark,tint,.13f)))).border(1.dp,tint.copy(.22f),RoundedCornerShape(22.dp)).then(slide)
-            .clickable { expanded=true }.padding(start=70.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
-            Info(song,Modifier.weight(1f),true)
-            val previousPress = remember { MutableInteractionSource() }
+        if(f<1f) Row(Modifier.offset(10.dp,miniY-76.dp*f).width(width-20.dp).height(72.dp)
+            .alpha((1f-f*2f).coerceAtLeast(0f)).clip(CircleShape)
+            .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark))).then(slide)
+            .clickable { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end=10.dp)) {
+                Text(song.title,fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(song.artist,fontSize=13.sp,lineHeight=17.sp,color=tint,maxLines=1,overflow=TextOverflow.Ellipsis)
+                val progress=produceState(0f,song,playing,p) {
+                    do {
+                        value=(p.currentPosition.toFloat()/p.duration.coerceAtLeast(1L)).coerceIn(0f,1f)
+                        delay(400)
+                    } while(playing)
+                }
+                Spacer(Modifier.height(5.dp))
+                Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(tint.copy(.23f))) {
+                    Box(Modifier.fillMaxWidth(progress.value).fillMaxHeight().background(tint))
+                }
+            }
             val playPress = remember { MutableInteractionSource() }
             val nextPress = remember { MutableInteractionSource() }
-            IconButton({ move(-1) }, Modifier.playbackBounce(previousPress), interactionSource = previousPress) {
-                Icon(Icons.Rounded.SkipPrevious,"Previous")
-            }
             FilledIconButton(::toggle, Modifier.playbackBounce(playPress), interactionSource = playPress,
                 colors=IconButtonDefaults.filledIconButtonColors(containerColor=tint)) {
                 Icon(playIcon,"Play / Pause",tint=dark)
@@ -625,10 +666,10 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val square=minOf(width*.775f,(controlsY-top-23.dp).coerceAtLeast(90.dp))
         val artSize=square+(width-square)*mode
         val size=48.dp+(artSize-48.dp)*f+(width-artSize)*q
-        val y=miniY+8.dp+(((controlsY+top-square)/2*(1-mode))-miniY-8.dp)*f*(1-q) -
-            (miniY+8.dp)*q
+        val y=miniY+12.dp+(((controlsY+top-square)/2*(1-mode))-miniY-12.dp)*f*(1-q) -
+            (miniY+12.dp)*q
         val x=22.dp*(1-f)+(width-size)/2*f
-        if(f==0f) Art(song,Modifier.offset(22.dp,miniY+8.dp).size(48.dp).clip(RoundedCornerShape(11.dp)).clickable { expanded=true })
+        if(f==0f) Art(song,Modifier.offset(22.dp,miniY+12.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
         else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(controlsY+16.dp-width)*mode*f*(1-q)).then(slide),
             contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
             pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
@@ -639,7 +680,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 .drawWithContent {
                     drawContent()
                     drawRect(Brush.verticalGradient(0f to Color.Black,.63f to Color.Black,1f to Color.Black.copy((1f-mode*f)*(1f-q))),blendMode=BlendMode.DstIn)
-                } else Modifier).clip(RoundedCornerShape((10.dp+9.dp*f)*(1-q)*(1-mode*f)))
+                } else Modifier).clip(RoundedCornerShape((16.dp+3.dp*f)*(1-q)*(1-mode*f)))
                 .clickable { if(!expanded) expanded=true else if(up) up=false else {
                     full=!full;prefs.edit().putBoolean("full",full).apply()
                 } }) {
