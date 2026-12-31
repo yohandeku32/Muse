@@ -1,0 +1,57 @@
+name: Muse album release check
+on:
+  push:
+    branches: [muse-042-albums]
+    paths: ['app/**', 'ci/album-smoke.py', '.github/workflows/album-042.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  album-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:assembleRelease :app:testDebugUnitTest -Dorg.gradle.jvmargs=-Xmx4g
+      - name: Verify release optimization
+        run: |
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -l "$apk" | grep assets/dexopt/baseline.prof
+          test -s app/build/outputs/mapping/release/mapping.txt
+          cp "$apk" unsigned.apk
+          sha256sum unsigned.apk
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          cp "$sdk/lib/apksigner.jar" apksigner.jar
+      - name: Prepare test signature
+        run: |
+          sudo chmod 666 /dev/kvm
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass testonly -keypass testonly -alias test -keyalg RSA -dname CN=Emulator -validity 2
+          java -jar apksigner.jar sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:testonly --out test.apk unsigned.apk
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          disable-animations: false
+          script: |
+            adb install -g test.apk
+            python3 ci/album-smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Album-captures
+          path: album-captures/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Muse-unsigned
+          path: |
+            unsigned.apk
+            apksigner.jar

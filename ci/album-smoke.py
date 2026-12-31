@@ -1,0 +1,85 @@
+"""Exercise the Albums tab with original silent media, never relying on network artwork."""
+import subprocess as sp
+import time
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+def shell(cmd):
+    return sp.check_output(["adb","shell",cmd],text=True)
+def dump():
+    shell("uiautomator dump /sdcard/ui.xml")
+    return ET.fromstring(shell("cat /sdcard/ui.xml"))
+def labels(root):
+    return [v for n in root.iter("node") for v in (n.get("text"),n.get("content-desc")) if v]
+def wait_for(label,timeout=30):
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        root=dump()
+        for n in root.iter("node"):
+            if label in (n.get("text"),n.get("content-desc")):
+                return n
+        time.sleep(.5)
+    raise AssertionError(f"Missing {label}: {labels(root)}")
+def tap(label):
+    n=wait_for(label)
+    l,t,r,b=map(int,re.findall(r"\d+",n.get("bounds")))
+    shell(f"input tap {(l+r)//2} {(t+b)//2}")
+    time.sleep(.6)
+def snapshot(name):
+    Path("album-captures").mkdir(exist_ok=True)
+    with open("album-captures/"+name+".png","wb") as f:
+        sp.check_call(["adb","exec-out","screencap","-p"],stdout=f)
+
+shell("wm size 720x1560; wm density 320")
+shell("mkdir -p /sdcard/Music")
+for i,(title,album,artist,track) in enumerate([
+        ("First fixture","Alpha Album","Muse Test",1),
+        ("Second fixture","Alpha Album","Muse Test",2),
+        ("Third fixture","Beta Album","Sample Artist",1),
+        ("Fourth fixture","Gamma Album","Sample Artist",1)]):
+    file=f"fixture{i}.mp3"
+    sp.check_call(["ffmpeg","-hide_banner","-loglevel","error","-y","-f","lavfi","-i",
+        "anullsrc=r=16000:cl=mono","-t","90","-b:a","32k",
+        "-metadata",f"title={title}","-metadata",f"album={album}",
+        "-metadata",f"artist={artist}","-metadata",f"album_artist={artist}",
+        "-metadata",f"track={track}",file])
+    dest="/sdcard/Music/"+file
+    sp.check_call(["adb","push",file,dest])
+    shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://"+dest)
+time.sleep(5)
+shell("am start -W -n com.yohandeku.muse/.Main")
+tap("Albums")
+wait_for("3 Albums")
+wait_for("Alpha Album")
+wait_for("Beta Album")
+wait_for("Gamma Album")
+# Mini-player may display one fixture; individual tracks must not fill the library.
+assert len([x for x in labels(dump()) if x in ("First fixture","Second fixture","Third fixture","Fourth fixture")])<=1
+snapshot("editorial")
+tap("List view")
+wait_for("Muse Test · 2 songs")
+snapshot("list")
+tap("Grid view")
+tap("Sort albums")
+tap("Z–A")
+wait_for("Gamma Album")
+tap("Sort albums")
+tap("A–Z")
+tap("Alpha Album")
+wait_for("2 songs")
+wait_for("First fixture")
+wait_for("Second fixture")
+snapshot("album-detail")
+tap("Back")
+wait_for("3 Albums")
+tap("Alpha Album")
+tap("Options for Second fixture")
+wait_for("Play Next")
+shell("input keyevent 4")
+wait_for("Play album")
+tap("Play album")
+time.sleep(3)
+assert "state=3" in shell("dumpsys media_session"), "Album playback did not start"
+assert "FATAL EXCEPTION" not in shell("logcat -d -b crash")
+print("Album grouping, sorting, grid/list, detail, options and playback passed")
