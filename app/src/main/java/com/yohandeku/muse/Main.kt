@@ -879,6 +879,10 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 Column(Modifier.fillMaxWidth().then(dragQueue).clickable { up=!up }) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
                         .size(34.dp,5.dp).clip(CircleShape).background(ink.copy(.42f)))
+                    if(q>0f) key(song.uri) {
+                        val extent=minOf(96.dp*LocalDensity.current.fontScale,(panelH-bar-56.dp).coerceAtLeast(0.dp))
+                        QueueDetails(song,ink,q,extent)
+                    }
                     val next=queue.getOrNull(index+1)
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end=12.dp)) {
@@ -905,6 +909,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                                 p.moveMediaItem(k,k-1)
                             }
                         }
+                        if(j<queue.size-index-2) HorizontalDivider(thickness=.6.dp,color=ink.copy(.25f))
                     }
                 }
             }
