@@ -495,13 +495,13 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     LaunchedEffect(id,playing) {
         if(playing) {
             delay(400)
-            history=(listOf(id)+history.filter { it!=id && it.isNotEmpty() }).take(14)
+            history=(listOf(id)+history.filter { it.isNotEmpty() }).take(100)
             prefs.edit().putString("recent",history.joinToString("|")).apply()
         }
     }
     val recent=remember(library,history) {
         val songs=library.associateBy { it.uri.toString() }
-        history.mapNotNull { songs[it] }
+        history.mapNotNull { songs[it] }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
     }
     val open = remember { Animatable(0f) }
     val sheet = remember { Animatable(0f) }
@@ -533,7 +533,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val bottom=WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
         val f=open.value.coerceIn(0f,1f)
         val q=sheet.value
-        val miniY=height-bottom-148.dp
+        val miniY=height-bottom-134.dp
         fun startTrack(i:Int) {
             if(i !in shown.indices) return
             if(queue!=shown) {
@@ -574,20 +574,20 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Lagu, album, artis")},singleLine=true,shape=CircleShape)
             key(page) {
-                LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+166.dp)) {
+                LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+144.dp)) {
                     if(page==0) {
                         item {
-                            val cards=recent.ifEmpty { library.take(6) }
-                            LazyRow(contentPadding=PaddingValues(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                            val cards=remember(recent,library) { (recent+library.take(8)).distinctBy { it.artist }.take(8) }
+                            LazyRow(contentPadding=PaddingValues(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 items(cards,key={it.uri.toString()}) { track ->
-                                    Box(Modifier.width(minOf(width*.88f,490.dp)).aspectRatio(1.78f)
-                                        .clip(RoundedCornerShape(18.dp)).clickable { startTrack(shown.indexOf(track)) }) {
+                                    Box(Modifier.width(minOf(width*.89f,490.dp)).aspectRatio(1.78f)
+                                        .clip(RoundedCornerShape(14.dp)).clickable { startTrack(shown.indexOf(track)) }) {
                                         Art(track,Modifier.fillMaxSize(),true)
                                         Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
                                             listOf(Color.Transparent,Color.Black.copy(.82f)))).padding(18.dp),Arrangement.Bottom) {
-                                            Text(if(recent.isEmpty()) "FROM YOUR LIBRARY" else "RECENTLY PLAYED",
-                                                fontSize=12.sp,letterSpacing=1.sp,fontWeight=FontWeight.Bold,color=Color.White)
-                                            Text(track.artist,fontWeight=FontWeight.Bold,fontSize=26.sp,lineHeight=30.sp,
+                                            Text("ON REPEAT",
+                                                fontSize=23.sp,lineHeight=27.sp,fontWeight=FontWeight.ExtraBold,color=Color.White)
+                                            Text(track.artist,fontWeight=FontWeight.Normal,fontSize=16.sp,lineHeight=20.sp,
                                                 color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
                                         }
                                     }
@@ -597,15 +597,16 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                                 Text("Recently Added",fontSize=21.sp,fontWeight=FontWeight.Bold)
                                 Icon(Icons.Rounded.ChevronRight,null,tint=Color.Gray)
                             }
-                            LazyRow(contentPadding=PaddingValues(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                            LazyRow(contentPadding=PaddingValues(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 items(library.take(20)) { track ->
                                     Column(Modifier.width(minOf(width*.35f,180.dp)).clickable { startTrack(shown.indexOf(track)) }) {
                                         Art(track,Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),true)
-                                        Info(track,Modifier.padding(top=6.dp),true)
+                                        Text(track.title,Modifier.padding(top=4.dp),fontSize=13.sp,lineHeight=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        Text(track.artist,fontSize=12.sp,lineHeight=15.sp,color=Color.Gray,maxLines=1,overflow=TextOverflow.Ellipsis)
                                     }
                                 }
                             }
-                            Text("Songs",Modifier.padding(16.dp),fontSize=21.sp,fontWeight=FontWeight.Bold)
+                            Text("Songs",Modifier.padding(start=18.dp,top=14.dp,bottom=6.dp),fontSize=21.sp,fontWeight=FontWeight.Bold)
                         }
                     }
                     itemsIndexed(shown,key={_,s->s.uri.toString()}) { i,s ->
@@ -615,26 +616,43 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                             else -> null
                         }
                         if(section!=null) Text(section,Modifier.padding(16.dp),color=tint,fontWeight=FontWeight.Bold)
-                        Row(Modifier.fillMaxWidth().clickable { startTrack(i) }.padding(horizontal=18.dp,vertical=6.dp),
+                        Row(Modifier.fillMaxWidth().clickable { startTrack(i) }.padding(start=18.dp,end=6.dp),
                             verticalAlignment=Alignment.CenterVertically) {
-                            Art(s,Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
-                            Info(s,Modifier.weight(1f).padding(horizontal=12.dp),true)
-                            if(prefs.getBoolean(s.uri.toString(),false)) Icon(Icons.Rounded.Star,null,tint=tint)
-                            if(song==s) Icon(Icons.Rounded.GraphicEq,null,tint=tint)
-                            if(s.duration>0) Text(time(s.duration),Modifier.padding(start=6.dp),fontSize=13.sp,color=Color.LightGray)
+                            Art(s,Modifier.size(38.dp).clip(RoundedCornerShape(7.dp)))
+                            Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
+                                Text(s.title,fontSize=14.sp,lineHeight=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text(s.artist,fontSize=12.sp,lineHeight=16.sp,color=Color.Gray,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            }
+                            if(s.duration>0) Text(time(s.duration),fontSize=12.sp,color=Color.LightGray)
+                            Box {
+                                var more by remember { mutableStateOf(false) }
+                                Action(Icons.Rounded.MoreHoriz,"Opsi lagu") { more=true }
+                                DropdownMenu(expanded=more,onDismissRequest={more=false}) {
+                                    DropdownMenuItem(text={ Text("Putar") },onClick={ more=false; startTrack(i) })
+                                    val k=s.uri.toString()
+                                    val liked=prefs.getBoolean(k,false)
+                                    DropdownMenuItem(text={Text(if(liked) "Hapus dari favorit" else "Tambah ke favorit")},onClick={
+                                        more=false
+                                        prefs.edit().putBoolean(k,!liked).apply()
+                                        revision++
+                                    })
+                                    DropdownMenuItem(text={Text("Lihat artis")},onClick={more=false;query=s.artist;page=4})
+                                }
+                            }
                         }
+                        HorizontalDivider(Modifier.padding(start=68.dp,end=18.dp),color=Color.White.copy(.055f))
                     }
                 }
             }
         }
         val drop=(f/.24f).coerceIn(0f,1f)
-        if(drop<1f) Row(Modifier.align(Alignment.BottomCenter).padding(horizontal=10.dp)
-            .offset(y=(bottom+76.dp)*drop-bottom-8.dp).fillMaxWidth().height(60.dp)
-            .clip(CircleShape).background(Color(0xff212122)).padding(6.dp),
+        if(drop<1f) Row(Modifier.align(Alignment.BottomCenter).padding(horizontal=8.dp)
+            .offset(y=(bottom+76.dp)*drop-bottom-8.dp).fillMaxWidth().height(54.dp)
+            .clip(CircleShape).background(Color(0xff1c1c1e)).padding(horizontal=10.dp,vertical=8.dp),
             verticalAlignment=Alignment.CenterVertically) {
             icons.forEachIndexed { i,icon ->
                 val active=page==i
-                val weight by animateFloatAsState(if(active) 2f else 1f,tween(220),label="Tab width")
+                val weight by animateFloatAsState(if(active) 1.65f else 1f,tween(220),label="Tab width")
                 Row(Modifier.weight(weight).fillMaxHeight().clip(CircleShape)
                     .background(if(active) Color.White.copy(.17f) else Color.Transparent)
                     .clickable { page=i;query="" },horizontalArrangement=Arrangement.Center,
@@ -651,10 +669,10 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             expanded=if(kotlin.math.abs(v)>450) v<0 else open.value>.5f
             openRelease++
         })
-        if(f<1f) Row(Modifier.offset(10.dp,miniY-76.dp*f).width(width-20.dp).height(72.dp)
-            .alpha((1f-f*2f).coerceAtLeast(0f)).clip(CircleShape)
-            .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark))).then(slide)
-            .clickable { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
+        if(f<1f) Row(Modifier.offset(8.dp,miniY-76.dp*f).width(width-16.dp).height(64.dp)
+            .alpha((1f-f*2f).coerceAtLeast(0f)).clip(RoundedCornerShape(21.dp))
+            .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.17f),lerp(dark,tint,.07f)))).then(slide)
+            .clickable { expanded=true }.padding(start=70.dp,end=5.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end=10.dp)) {
                 Text(song.title,fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
                 Text(song.artist,fontSize=13.sp,lineHeight=17.sp,color=tint,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -695,12 +713,12 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val square=minOf(width*.775f,(controlsY-top-23.dp).coerceAtLeast(90.dp))
         val artSize=square+(width-square)*mode
         val size=48.dp+(artSize-48.dp)*f+(width-artSize)*q
-        val y=miniY+12.dp+(((controlsY+top-square)/2*(1-mode))-miniY-12.dp)*f*(1-q) -
-            (miniY+12.dp)*q
-        val x=22.dp*(1-f)+(width-size)/2*f
+        val y=miniY+8.dp+(((controlsY+top-square)/2*(1-mode))-miniY-8.dp)*f*(1-q) -
+            (miniY+8.dp)*q
+        val x=20.dp*(1-f)+(width-size)/2*f
         // Match the previous queue fade without resizing the video surface.
         val fadeHeight=size+(controlsY+16.dp-width)*mode*f*(1f-q)
-        if(f==0f) Art(song,Modifier.offset(22.dp,miniY+12.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
+        if(f==0f) Art(song,Modifier.offset(20.dp,miniY+8.dp).size(48.dp).clip(RoundedCornerShape(12.dp)))
         else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(height-bar-234.dp-width)*mode*f).then(slide),
             contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
             pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
@@ -719,7 +737,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                         1f to Color.Black.copy(alpha=edgeAlpha),
                         endY=fadeHeight.toPx().coerceAtLeast(1f)
                     ),blendMode=BlendMode.DstIn)
-                } else Modifier).clip(RoundedCornerShape((16.dp+3.dp*f)*(1-q)*(1-mode*f)))
+                } else Modifier).clip(RoundedCornerShape((12.dp+7.dp*f)*(1-q)*(1-mode*f)))
                 .clickable { if(!expanded) expanded=true else if(up) up=false else {
                     full=!full;prefs.edit().putBoolean("full",full).apply()
                 } }) {
