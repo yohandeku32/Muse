@@ -562,6 +562,9 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                                 prefs.edit().putBoolean("onlineArt",false).apply()
                             } else consent=true
                         })
+                        Text("Muse v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            Modifier.padding(horizontal=16.dp,vertical=10.dp),fontSize=13.sp)
+                        HorizontalDivider()
                         DropdownMenuItem(text={ Text("Pindai ulang") },onClick={menu=false;scan()})
                         DropdownMenuItem(text={ Text(if(full) "Ambient" else "Immersive") },onClick={
                             full=!full
