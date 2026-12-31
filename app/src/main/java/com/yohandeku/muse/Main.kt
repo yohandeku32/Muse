@@ -107,8 +107,8 @@ class Main : ComponentActivity() {
                         Text("Muse",fontSize=44.sp,fontWeight=FontWeight.Bold)
                         Spacer(Modifier.height(24.dp))
                         when {
-                            !allowed -> Button({ask.launch(perm)}) { Text("Izinkan akses musik") }
-                            list?.isEmpty()==true -> Button({refresh++}) { Text("Musik belum ditemukan · Pindai ulang") }
+                            !allowed -> Button({ask.launch(perm)}) { Text("Allow music access") }
+                            list?.isEmpty()==true -> Button({refresh++}) { Text("No music found · Scan again") }
                             else -> CircularProgressIndicator()
                         }
                     }
@@ -424,22 +424,22 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     Row(Modifier.clickable { edit=true },verticalAlignment=Alignment.CenterVertically) {
         Box(Modifier.size(46.dp).clip(CircleShape).background(Color(0xff353740)),Alignment.Center) {
             val avatar=photo
-            if(avatar!=null) Image(avatar.asImageBitmap(),"Edit profil",Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-            else if(name.isBlank()) Icon(Icons.Rounded.Person,"Atur profil")
+            if(avatar!=null) Image(avatar.asImageBitmap(),"Edit profile",Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+            else if(name.isBlank()) Icon(Icons.Rounded.Person,"Set up profile")
             else Text(name.take(1).uppercase(),fontWeight=FontWeight.Bold)
         }
         Column(Modifier.padding(start=12.dp)) {
             Text("Home",fontSize=30.sp,lineHeight=35.sp,fontWeight=FontWeight.Bold)
-            Text(if(name.isBlank()) "Halo!" else "Halo, $name",fontSize=14.sp,color=Color.LightGray,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(if(name.isBlank()) "Hello!" else "Hello, $name",fontSize=14.sp,color=Color.LightGray,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
     if(edit) {
         var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(name) }
-        AlertDialog(onDismissRequest={if(!busy) edit=false},title={Text("Profil")},
+        AlertDialog(onDismissRequest={if(!busy) edit=false},title={Text("Profile")},
             text={Column {
-                OutlinedTextField(input,{input=it.take(30)},label={Text("Nama panggilan")},singleLine=true)
+                OutlinedTextField(input,{input=it.take(30)},label={Text("Display name")},singleLine=true)
                 TextButton(enabled=!busy,onClick={picker.launch("image/*")}) {
-                    Text(if(busy) "Memuat…" else if(photo==null) "Pilih foto" else "Ganti foto")
+                    Text(if(busy) "Loading…" else if(photo==null) "Choose photo" else "Change photo")
                 }
                 if(photo!=null) TextButton(enabled=!busy,onClick={
                     scope.launch {
@@ -448,15 +448,15 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         if(!failed) photo=null
                         busy=false
                     }
-                }) { Text("Hapus foto") }
-                if(failed) Text("Foto gagal diperbarui. Coba lagi.")
-                else Text("Perubahan foto langsung tersimpan di perangkat.",fontSize=12.sp)
+                }) { Text("Remove photo") }
+                if(failed) Text("Couldn’t update your photo. Try again.")
+                else Text("Photo changes are saved immediately on this device.",fontSize=12.sp)
             }},
             confirmButton={TextButton(enabled=!busy,onClick={
                 name=input.trim()
                 prefs.edit().putString("homeName",name).apply()
                 edit=false
-            }) { Text("Simpan") }})
+            }) { Text("Save") }})
     }
 }
 
@@ -464,13 +464,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
 @Composable private fun HomeHeading(label:String,all:()->Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=16.dp),verticalAlignment=Alignment.CenterVertically) {
         Text(label,Modifier.weight(1f,fill=false),fontSize=18.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold)
-        IconButton(onClick=all) { Icon(Icons.Rounded.ChevronRight,"Lihat Semua",tint=Color.LightGray) }
+        IconButton(onClick=all) { Icon(Icons.Rounded.ChevronRight,"See All",tint=Color.LightGray) }
     }
 }
 
 @Composable private fun HomeHero(track:Song,hasHistory:Boolean,resume:()->Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
-        Text(if(hasHistory) "Terakhir Diputar" else "Dari Koleksi",Modifier.padding(vertical=10.dp),
+        Text(if(hasHistory) "Recently Played" else "From Your Library",Modifier.padding(vertical=10.dp),
             fontSize=19.sp,fontWeight=FontWeight.SemiBold)
         Box(Modifier.fillMaxWidth().heightIn(min=152.dp,max=260.dp).aspectRatio(1.94f)
             .clip(RoundedCornerShape(16.dp)).clickable(onClick=resume)) {
@@ -483,7 +483,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
                 Row(Modifier.background(Color.White,CircleShape).padding(horizontal=11.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically) {
                     Icon(Icons.Rounded.PlayArrow,null,Modifier.size(17.dp),tint=Color.Black)
-                    Text(if(hasHistory) "Lanjut Putar" else "Putar",fontSize=12.sp,color=Color.Black,fontWeight=FontWeight.SemiBold)
+                    Text(if(hasHistory) "Resume" else "Play",fontSize=12.sp,color=Color.Black,fontWeight=FontWeight.SemiBold)
                 }
             }
         }
@@ -565,21 +565,21 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     var online by remember { mutableStateOf(prefs.getBoolean("onlineArt",true)) }
     var consent by remember { mutableStateOf(false) }
     if(consent) AlertDialog(onDismissRequest={consent=false},
-        title={Text("Artwork animasi online")},
-        text={Text("Saat Immersive dibuka, Muse mencari video lewat artwork.m8tec.top dan katalog Apple menggunakan artis, album dan judul. Video memakai data internet. File audio tetap di perangkat.")},
+        title={Text("Online animated artwork")},
+        text={Text("When you open Immersive, Muse sends the artist, album and song title to artwork.m8tec.top and Apple to find animated artwork. Videos use internet data. Your audio files stay on this device.")},
         confirmButton={TextButton({
             online=true
             prefs.edit().putBoolean("onlineArt",true).apply()
             consent=false
-        }) { Text("Aktifkan") }},
-        dismissButton={TextButton({consent=false}) { Text("Batal") }})
+        }) { Text("Enable") }},
+        dismissButton={TextButton({consent=false}) { Text("Cancel") }})
     var target by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val pick = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if(uri!=null) runCatching {
             context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
             prefs.edit().putString("clip$target",uri.toString()).apply()
             revision++
-        }.onFailure { android.widget.Toast.makeText(context,"Video tidak bisa dibuka",0).show() }
+        }.onFailure { android.widget.Toast.makeText(context,"Couldn’t open video",0).show() }
     }
     fun star() { prefs.edit().putBoolean(id,!favorite).apply(); revision++ }
     var skipJob by remember(p) { mutableStateOf<Job?>(null) }
@@ -668,7 +668,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 pendingTap?.cancel()
                 taps.reset()
                 showPause=false
-                android.widget.Toast.makeText(context,"Lagu tidak dapat diputar",0).show()
+                android.widget.Toast.makeText(context,"Couldn’t play this song",0).show()
             }
         }
         index=p.currentMediaItemIndex.coerceIn(queue.indices)
@@ -747,9 +747,16 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     val tabs=remember { listOf("Home","Songs","Albums","Artists","Search") }
     val icons=remember { listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
         Icons.Rounded.Person,Icons.Rounded.Search) }
+    val lists=remember { context.getSharedPreferences("songPlaylists",0) }
+    var selected by remember { mutableStateOf<Song?>(null) }
+    var showLists by remember { mutableStateOf(false) }
+    var filter by remember(page) { mutableStateOf<SongFilter?>(null) }
+    fun leaveSongs() { if(filter!=null) filter=null else page=0 }
+    BackHandler(page==1 && !expanded && !options) { leaveSongs() }
     var collection by remember(page) { mutableIntStateOf(0) }
     BackHandler(page==0 && collection!=0 && !expanded && !options) { collection=0 }
-    val results by produceState<List<Song>>(library,page,query,library,revision,collection,recent) {
+    val results by produceState<List<Song>>(library,page,query,library,revision,collection,recent,filter) {
+        val currentFilter=filter
         val tab=page
         val search=query
         val section=collection
@@ -771,7 +778,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     favorites.addAll(rest)
                     favorites
                 }
-                1 -> library.sortedBy { it.title.lowercase() }
+                1 -> filterTracks(library,currentFilter,lists)
                 2 -> library.sortedBy { it.album }
                 3 -> library.sortedBy { it.artist }
                 else -> library.filter { (it.title+" "+it.artist+" "+it.album).contains(search,true) }
@@ -812,13 +819,19 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
         if(!opened) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=top)) {
             Row(Modifier.padding(horizontal=16.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) {
-                if(page==0) {
+                if(page==1) {
+                    IconButton(onClick={leaveSongs()},modifier=Modifier.size(44.dp).background(Color(0xff262626),CircleShape)) {
+                        Icon(Icons.Rounded.ArrowBack,"Back")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Action(Icons.Rounded.QueueMusic,"Playlists") { showLists=true }
+                } else if(page==0) {
                     if(collection==0) Box(Modifier.weight(1f)) { HomeProfile(prefs) }
                     else {
-                        Action(Icons.Rounded.ArrowBack,"Kembali") { collection=0 }
-                        Text(if(collection==1) "Baru Saja Ditambahkan" else "Rekomendasi",Modifier.weight(1f),fontWeight=FontWeight.Bold)
+                        Action(Icons.Rounded.ArrowBack,"Back") { collection=0 }
+                        Text(if(collection==1) "Recently Added" else "Recommendations",Modifier.weight(1f),fontWeight=FontWeight.Bold)
                     }
-                    Action(Icons.Rounded.Search,"Cari") { query="";page=4 }
+                    Action(Icons.Rounded.Search,"Search") { query="";page=4 }
                 } else Column(Modifier.weight(1f)) {
                     Text("MUSE",color=Color.LightGray,fontWeight=FontWeight.Bold,letterSpacing=2.sp,fontSize=12.sp)
                     Text(tabs[page],fontSize=34.sp,lineHeight=40.sp,fontWeight=FontWeight.Bold)
@@ -827,9 +840,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 Box {
                     Action(Icons.Rounded.Settings,"Settings") { menu=true }
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
-                        if(online) Text("Pencarian online memakai judul, artis dan album lewat artwork.m8tec.top dan Apple.",
+                        if(online) Text("Online artwork search sends song titles, artists and albums to artwork.m8tec.top and Apple.",
                             Modifier.width(252.dp).padding(horizontal=16.dp,vertical=6.dp),fontSize=12.sp,lineHeight=16.sp)
-                        DropdownMenuItem(text={ Text("Artwork animasi · "+if(online) "On" else "Off") },onClick={
+                        DropdownMenuItem(text={ Text("Animated artwork · "+if(online) "On" else "Off") },onClick={
                             menu=false
                             if(online) {
                                 online=false
@@ -839,7 +852,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         Text("Muse v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                             Modifier.padding(horizontal=16.dp,vertical=10.dp),fontSize=13.sp)
                         HorizontalDivider()
-                        DropdownMenuItem(text={ Text("Pindai ulang") },onClick={menu=false;scan()})
+                        DropdownMenuItem(text={ Text("Scan again") },onClick={menu=false;scan()})
                         DropdownMenuItem(text={ Text(if(full) "Ambient" else "Immersive") },onClick={
                             full=!full
                             prefs.edit().putBoolean("full",full).apply()
@@ -849,9 +862,15 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
-                placeholder={Text("Lagu, album, artis")},singleLine=true,shape=CircleShape)
-            key(page,collection) {
+                placeholder={Text("Songs, albums, artists")},singleLine=true,shape=CircleShape)
+            key(page,collection,filter) {
                 LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+152.dp)) {
+                    if(page==1) item(key="song-heading") {
+                        Text(filter?.title ?: "Songs",Modifier.padding(start=20.dp,end=20.dp,bottom=20.dp),
+                            fontSize=33.sp,lineHeight=39.sp,letterSpacing=(-.7).sp,fontWeight=FontWeight.Bold,
+                            maxLines=2,overflow=TextOverflow.Ellipsis)
+                        if(shown.isEmpty()) Text("No songs available",Modifier.padding(20.dp),color=Color.Gray)
+                    }
                     if(page==0 && collection==0) {
                         item {
                             val track=recent.firstOrNull() ?: library.first()
@@ -861,12 +880,18 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                                     expanded=true
                                 } else startTrack(shown.indexOf(track))
                             }
-                            HomeHeading("Baru Saja Ditambahkan") { collection=1 }
+                            HomeHeading("Recently Added") { collection=1 }
                             HomeGrid(library) { startTrack(shown.indexOf(it)) }
-                            HomeHeading("Rekomendasi") { collection=2 }
+                            HomeHeading("Recommendations") { collection=2 }
                         }
                     }
                     itemsIndexed(if(page==0 && collection==0) shown.take(5) else shown,key={_,s->s.uri.toString()}) { i,s ->
+                        if(page==1) {
+                            val liked=remember(s.uri,revision) { prefs.getBoolean(s.uri.toString(),false) }
+                            TrackRow(s,i==0,i==shown.lastIndex,song==s && playing,liked,
+                                play={startTrack(i)},options={selected=s})
+                            return@itemsIndexed
+                        }
                         if(page==0) {
                             val uri=s.uri.toString()
                             val liked=remember(uri,revision) { prefs.getBoolean(uri,false) }
@@ -880,7 +905,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                                 if(s.duration>0) Text(time(s.duration),fontSize=13.sp,color=Color.LightGray)
                                 IconButton(onClick={prefs.edit().putBoolean(uri,!liked).apply();revision++}) {
                                     Icon(if(liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                        if(liked) "Hapus dari favorit" else "Tambah ke favorit",Modifier.size(20.dp),tint=if(liked) tint else Color.LightGray)
+                                        if(liked) "Remove from Favorites" else "Add to Favorites",Modifier.size(20.dp),tint=if(liked) tint else Color.LightGray)
                                 }
                             }
                             return@itemsIndexed
@@ -1097,11 +1122,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end=12.dp)) {
                             Text("Up Next",fontSize=13.sp,color=highlight)
-                            Text(if(q>.5f) "${queue.size-index-1} lagu" else next?.title ?: "Akhir antrean",
+                            Text(if(q>.5f) (if(queue.size-index==2) "1 song" else "${queue.size-index-1} songs") else next?.title ?: "End of queue",
                                 modifier=Modifier.alpha((kotlin.math.abs(q-.5f)*5f).coerceIn(0f,1f)),maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
                         }
-                        Action(Icons.Rounded.Add,"Pilih lagu") { up=false;expanded=false;page=1 }
-                        Action(Icons.Rounded.QueueMusic,"Antrean") { up=!up }
+                        Action(Icons.Rounded.Add,"Choose song") { up=false;expanded=false;page=1 }
+                        Action(Icons.Rounded.QueueMusic,"Queue") { up=!up }
                     }
                 }
                 if(q>.22f) LazyColumn(Modifier.weight(1f).clipToBounds().graphicsLayer { alpha=queueVisibility(q) }.padding(top=14.dp)) {
@@ -1112,8 +1137,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                             Text(s.title,Modifier.weight(1f).padding(end=12.dp),fontSize=16.sp,
                                 maxLines=1,overflow=TextOverflow.Ellipsis)
                             if(j==0) Spacer(Modifier.width(48.dp))
-                            if(j>0) Action(Icons.Rounded.ArrowUpward,"Naik") {
-                                val k=queue.indexOf(s)
+                            if(j>0) Action(Icons.Rounded.ArrowUpward,"Move up") {
+                                val k=index+1+j
                                 if(k<=index+1 || k !in 1 until p.mediaItemCount) return@Action
                                 queue=queue.toMutableList().apply { add(k-1,removeAt(k)) }
                                 p.moveMediaItem(k,k-1)
@@ -1125,6 +1150,45 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
         }
     }
+    if(selected!=null || showLists) {
+        val chosen=selected
+        val uri=chosen?.uri?.toString().orEmpty()
+        val liked=remember(uri,revision) { prefs.getBoolean(uri,false) }
+        SongMenu(chosen,lists,liked,dismiss={selected=null;showLists=false},
+            star={prefs.edit().putBoolean(uri,!liked).apply();revision++},
+            enqueue={next ->
+                if(chosen!=null && p.isConnected && p.mediaItemCount==queue.size) {
+                    cancelSkip()
+                    val pos=if(next) p.currentMediaItemIndex+1 else queue.size
+                    val updated=queue.toMutableList()
+                    updated.add(pos,chosen)
+                    p.addMediaItem(pos,chosen.item())
+                    queue=updated
+                    android.widget.Toast.makeText(context,if(next) "Playing next" else "Added to end of queue",0).show()
+                } else android.widget.Toast.makeText(context,"Queue isn’t ready yet",0).show()
+            },
+            browse={if(it.field=="added") revision++ else filter=it},
+            radio={
+                if(chosen!=null) scope.launch {
+                    val mix=withContext(Dispatchers.Default) {
+                        listOf(chosen)+library.filterNot { it.uri==chosen.uri }.shuffled()
+                            .sortedByDescending { it.artist==chosen.artist || it.album==chosen.album }.take(49)
+                    }
+                    if(p.isConnected) {
+                        cancelSkip()
+                        pendingTap?.cancel()
+                        taps.reset()
+                        index=0
+                        queue=mix
+                        p.setMediaItems(mix.map { it.item() },0,0L)
+                        p.prepare()
+                        p.play()
+                        expanded=true
+                    }
+                }
+            },
+            artwork={target=uri;pick.launch(arrayOf("video/*"))})
+    }
     if(options) ModalBottomSheet({options=false},contentColor=Color.White,containerColor=dark,
         sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.padding(horizontal=24.dp).padding(bottom=24.dp)) {
@@ -1134,7 +1198,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 Action(if(favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,"Favorite",::star)
             }
             Row(Modifier.fillMaxWidth().padding(vertical=12.dp),Arrangement.SpaceEvenly) {
-                Action(Icons.Rounded.Shuffle,"Acak antrean") {
+                Action(Icons.Rounded.Shuffle,"Shuffle queue") {
                     val rest=queue.drop(index+1).shuffled()
                     queue=queue.take(index+1)+rest
                     p.replaceMediaItems(index+1,p.mediaItemCount,rest.map { it.item() })
@@ -1144,22 +1208,22 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
             fun closeTo(search:String) { query=search;page=4;up=false;expanded=false;options=false }
-            listOf("Lihat album" to { closeTo(song.album) },
-                "Lihat artis" to { closeTo(song.artist) },
+            listOf("Go to Album" to { closeTo(song.album) },
+                "Go to Artist" to { closeTo(song.artist) },
                 (if(full) "Ambient" else "Immersive") to {
                     full=!full;prefs.edit().putBoolean("full",full).apply();options=false
                 },
-                "Pilih video artwork" to { target=id;pick.launch(arrayOf("video/*"));options=false },
-                "Bagikan" to {
+                "Choose artwork video" to { target=id;pick.launch(arrayOf("video/*"));options=false },
+                "Share" to {
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                         type="audio/*";putExtra(Intent.EXTRA_STREAM,song.uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    },"Bagikan"));options=false
+                    },"Share"));options=false
                 }
             ).forEach { (label,action) ->
                 Text(label,Modifier.fillMaxWidth().clickable { action() }.padding(vertical=14.dp))
             }
-            if(video!=null) TextButton({prefs.edit().remove("clip$id").apply();revision++}) { Text("Lepas video artwork") }
+            if(video!=null) TextButton({prefs.edit().remove("clip$id").apply();revision++}) { Text("Remove artwork video") }
         }
     }
 }
