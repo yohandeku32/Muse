@@ -123,10 +123,9 @@ class Main : ComponentActivity() {
 }
 
 private val cache = object : android.util.LruCache<String,Bitmap>(32000) {
-    override fun sizeOf(key:String,value:Bitmap) = (value.allocationByteCount/1024).coerceAtLeast(1)
+    override fun sizeOf(key:String,value:Bitmap) = value.byteCount/1024
 }
 // Shared per-key reads prevent the pager, palette and prefetch from decoding in parallel.
-private val missingArt=android.util.LruCache<String,Long>(256)
 private val locks=Array(32) { kotlinx.coroutines.sync.Mutex() }
 private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
     val key="$px:${song.uri}"
@@ -135,14 +134,12 @@ private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
     lock.lock()
     try {
         cache.get(key)?.let { return it }
-        if((missingArt.get(key) ?: 0L)>SystemClock.elapsedRealtime()) return null
         return withContext(Dispatchers.IO) {
             val bitmap=try { resolver.loadThumbnail(song.uri, Size(px,px),null) }
                 catch (_:java.io.IOException) { null }
                 catch (_:SecurityException) { null }
                 catch (e:CancellationException) { throw e }
                 catch (_:RuntimeException) { null }
-            if(bitmap==null) missingArt.put(key,SystemClock.elapsedRealtime()+5000L)
             bitmap?.also { cache.put(key,it) }
         }
     } finally { lock.unlock() }
@@ -416,6 +413,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     var full by remember { mutableStateOf(prefs.getBoolean("full",true)) }
     var revision by remember { mutableIntStateOf(0) }
     var repeat by remember { mutableIntStateOf(p.repeatMode) }
+    val pager = rememberPagerState { queue.size }
     val scope = rememberCoroutineScope()
     val song = queue[index.coerceIn(queue.indices)]
     val id = song.uri.toString()
@@ -530,14 +528,30 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         p.addListener(listener)
         onDispose { cancelSkip(); pendingTap?.cancel(); p.removeListener(listener) }
     }
-    // Resolve the current artwork first. Let rapid skips settle before prefetching.
+    // Playback drives button skips immediately. Only an actual drag can seek from the pager.
+    var userPaging by remember { mutableStateOf(false) }
+    LaunchedEffect(pager) {
+        pager.interactionSource.interactions.collect { event ->
+            if(event is androidx.compose.foundation.interaction.DragInteraction.Start) userPaging=true
+        }
+    }
+    LaunchedEffect(userPaging) {
+        if(userPaging) {
+            snapshotFlow { pager.isScrollInProgress }.first { !it }
+            val dest=pager.settledPage
+            userPaging=false
+            if(expanded && dest!=index) select(dest)
+        }
+    }
+    LaunchedEffect(index,expanded,userPaging) {
+        if(!userPaging) {
+            if(expanded && kotlin.math.abs(pager.currentPage-index)==1)
+                pager.animateScrollToPage(index,animationSpec=tween(160))
+            else pager.scrollToPage(index)
+        }
+    }
     LaunchedEffect(index,queue) {
-        val current=queue.getOrNull(index) ?: return@LaunchedEffect
-        readArt(context.contentResolver,current,160)
-        readArt(context.contentResolver,current,1000)
-        delay(200)
-        for(offset in listOf(1,-1,2,3,4)) {
-            ensureActive()
+        for(offset in listOf(0,1,-1,2,3,4)) {
             val track=queue.getOrNull(index+offset) ?: continue
             readArt(context.contentResolver,track,160)
             if(offset<=3) readArt(context.contentResolver,track,1000)
@@ -744,54 +758,13 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 Icon(Icons.Rounded.SkipNext,"Next")
             }
         }
-        val pager=rememberPagerState(initialPage=index.coerceIn(queue.indices)) { queue.size }
-        if(f==0f) {
-            LaunchedEffect(index,queue.size) { pager.requestScrollToPage(index.coerceIn(queue.indices)) }
-        } else {
-            val active=index.coerceIn(queue.indices)
-            var userPaging by remember { mutableStateOf(false) }
-            var origin by remember { mutableIntStateOf(-1) }
-            val latestIndex by rememberUpdatedState(active)
-            val latestSelect by rememberUpdatedState<(Int)->Unit>({ select(it) })
-            LaunchedEffect(pager) {
-                pager.interactionSource.interactions.collectLatest { event ->
-                    when(event) {
-                        is androidx.compose.foundation.interaction.DragInteraction.Start -> {
-                            userPaging=true
-                            origin=latestIndex
-                        }
-                        is androidx.compose.foundation.interaction.DragInteraction.Stop,
-                        is androidx.compose.foundation.interaction.DragInteraction.Cancel -> {
-                            val cancelled=event is androidx.compose.foundation.interaction.DragInteraction.Cancel
-                            withFrameNanos { }
-                            snapshotFlow { pager.isScrollInProgress }.first { !it }
-                            val dest=pager.settledPage
-                            if(userPaging && acceptCoverSwipe(origin,latestIndex,dest,queue.size,
-                                    cancelled || !expanded || up)) latestSelect(dest)
-                            userPaging=false
-                        }
-                        else -> Unit
-                    }
-                }
-            }
-            // A cancelled skip animation can leave the right page index but a nonzero offset.
-            LaunchedEffect(active,userPaging,width,expanded,up,queue.size) {
-                if(userPaging) return@LaunchedEffect
-                val adjacent=kotlin.math.abs(pager.currentPage-active)==1
-                if(expanded && !up && open.value==1f && adjacent) {
-                    pager.animateScrollToPage(active,animationSpec=tween(180))
-                }
-                if(!userPaging && needsCenter(active,pager.currentPage,pager.currentPageOffsetFraction))
-                    pager.scrollToPage(active,0f)
-            }
-        }
         if(f>0f) Box(Modifier.fillMaxSize().alpha(f).background(Color.Black).then(slide)) {
             val current=pager.currentPage.coerceIn(queue.indices)
             val offset=pager.currentPageOffsetFraction
             val other=(current+if(offset>0) 1 else -1).coerceIn(queue.indices)
             val low=minOf(current,other)
             Glow(queue[low],1f,if(low==index) movingTone else null)
-            if(other!=current && kotlin.math.abs(offset)>.0001f) Glow(queue[maxOf(current,other)],(current+offset-low).coerceIn(0f,1f),if(maxOf(current,other)==index) movingTone else null)
+            if(other!=current) Glow(queue[maxOf(current,other)],(current+offset-low).coerceIn(0f,1f),if(maxOf(current,other)==index) movingTone else null)
 
         }
         val panelH=height*.57f
@@ -808,12 +781,11 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val fadeHeight=size+(controlsY+16.dp-width)*mode*f*(1f-q)
         if(f==0f) Art(song,Modifier.offset(22.dp,miniY+12.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
         else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(height-bar-234.dp-width)*mode*f).then(slide),
-            // Keep the page stride constant; animate only the child inside each page.
-            pageSpacing=12.dp,
+            contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
+            pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
             userScrollEnabled=expanded && !up && f==1f && q==0f,beyondViewportPageCount=1) { i ->
             val s=queue.getOrNull(i) ?: return@HorizontalPager
-            Box(Modifier.fillMaxSize().clipToBounds()) {
-            Box(Modifier.offset(x=x).width(size).fillMaxHeight().then(if(mode>0 || q>0) Modifier
+            Box(Modifier.fillMaxSize().then(if(mode>0 || q>0) Modifier
                 .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
@@ -838,7 +810,6 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha=sheet.value }.background(Brush.verticalGradient(
                     listOf(Color.Transparent,Color.Transparent,(if(lightCover) Color.White else Color.Black).copy(.54f),(if(lightCover) Color.White else Color.Black).copy(.82f)))))
-            }
             }
         }
 
