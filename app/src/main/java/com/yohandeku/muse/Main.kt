@@ -363,7 +363,10 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     val prefs = remember { context.getSharedPreferences("muse",0) }
     var queue by remember { mutableStateOf(library) }
     var index by remember { mutableIntStateOf(0) }
-    var playing by remember { mutableStateOf(p.isPlaying) }
+    var playing by remember(p) { mutableStateOf(p.isPlaying) }
+    var showPause by remember(p) { mutableStateOf(p.wantsPlayback()) }
+    val taps=remember(p) { PlaybackTaps() }
+    var pendingTap by remember(p) { mutableStateOf<Job?>(null) }
     var page by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var options by remember { mutableStateOf(false) }
@@ -422,7 +425,27 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         }.onFailure { android.widget.Toast.makeText(context,"Video tidak bisa dibuka",0).show() }
     }
     fun star() { prefs.edit().putBoolean(id,!favorite).apply(); revision++ }
-    fun toggle() { if (p.isPlaying) p.pause() else { p.prepare(); p.play() } }
+    fun toggle() {
+        // Apply the first tap immediately. Collapse bursts without losing the final intent.
+        val now=SystemClock.uptimeMillis()
+        val wait=taps.tap(now,p.wantsPlayback())
+        showPause=taps.target
+        if(wait==0L || pendingTap?.isActive!=true) {
+            pendingTap?.cancel()
+            pendingTap=scope.launch(start=CoroutineStart.UNDISPATCHED) {
+                if(wait>0) delay(wait)
+                val target=taps.consume(SystemClock.uptimeMillis())
+                when(playbackAction(p.playbackState,p.playWhenReady,target)) {
+                    PlaybackAction.PREPARE -> { p.prepare(); p.play() }
+                    PlaybackAction.RESTART -> { p.seekToDefaultPosition(); p.play() }
+                    PlaybackAction.PLAY -> p.play()
+                    PlaybackAction.PAUSE -> p.pause()
+                    PlaybackAction.NONE -> Unit
+                }
+                showPause=p.wantsPlayback()
+            }
+        }
+    }
     fun select(i:Int) {
         if(i in queue.indices) {
             p.seekToDefaultPosition(i)
@@ -442,17 +465,25 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         if(existing.isNotEmpty() && existing.size==p.mediaItemCount) queue=existing
         else p.setMediaItems(queue.map { it.item() })
         val listener = object:Player.Listener {
+            override fun onEvents(player:Player,events:Player.Events) {
+                if(!taps.pending) showPause=p.wantsPlayback()
+            }
             override fun onIsPlayingChanged(isPlaying:Boolean) { playing=isPlaying }
             override fun onMediaItemTransition(item:MediaItem?,reason:Int) {
+                pendingTap?.cancel()
+                taps.reset()
                 index=p.currentMediaItemIndex.coerceIn(queue.indices)
             }
             override fun onPlayerError(error:PlaybackException) {
+                pendingTap?.cancel()
+                taps.reset()
+                showPause=false
                 android.widget.Toast.makeText(context,"Lagu tidak dapat diputar",0).show()
             }
         }
         index=p.currentMediaItemIndex.coerceIn(queue.indices)
         p.addListener(listener)
-        onDispose { p.removeListener(listener) }
+        onDispose { pendingTap?.cancel(); p.removeListener(listener) }
     }
     // Playback drives button skips immediately. Only an actual drag can seek from the pager.
     var userPaging by remember { mutableStateOf(false) }
@@ -487,7 +518,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     BackHandler(options || up || expanded || query.isNotEmpty()) {
         when { options->options=false;up->up=false;expanded->expanded=false;else->query="" }
     }
-    val playIcon = if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
+    val playIcon = if(showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
     val accent by animateColorAsState(coverTone(song)?.accent ?: Color(0xff666666),tween(420))
     val tint=lerp(accent,Color.White,.74f)
     val dark=lerp(accent,Color.Black,.76f)
