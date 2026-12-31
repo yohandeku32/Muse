@@ -1,0 +1,71 @@
+name: Muse release validation
+on:
+  push:
+    branches: [muse-040-performance, main]
+    paths: ['app/**', 'perf/**', '.github/workflows/performance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:assembleRelease :app:testDebugUnitTest :perf:assembleDebugAndroidTest -Dorg.gradle.jvmargs=-Xmx4g
+      - name: Check optimized APK
+        run: |
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -l "$apk" | grep assets/dexopt/baseline.prof
+          test -s app/build/outputs/mapping/release/mapping.txt
+          cp "$apk" unsigned.apk
+          sha256sum unsigned.apk
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          cp "$sdk/lib/apksigner.jar" apksigner.jar
+          sha256sum apksigner.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Muse-unsigned
+          path: |
+            unsigned.apk
+            apksigner.jar
+      - name: Prepare isolated emulator fixture
+        run: |
+          sudo chmod 666 /dev/kvm
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass testonly -keypass testonly -alias test -keyalg RSA -dname CN=Emulator -validity 2
+          java -jar apksigner.jar sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:testonly --out test.apk unsigned.apk
+          python3 - <<'PY'
+          import wave
+          with wave.open('silent.wav','w') as w:
+              w.setparams((1,2,44100,0,'NONE','NONE'))
+              w.writeframes(bytes(44100*2*150))
+          PY
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          disable-animations: false
+          arch: x86_64
+          script: |
+            adb shell wm size 720x1560
+            adb shell wm density 320
+            adb install -g test.apk
+            adb push silent.wav /sdcard/Music/silent.wav
+            adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/silent.wav
+            sleep 4
+            gradle :perf:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR -Dorg.gradle.jvmargs=-Xmx4g
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Perfetto
+          path: |
+            perf/build/outputs/connected_android_test_additional_output/
+            perf/build/outputs/androidTest-results/
