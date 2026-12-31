@@ -18,7 +18,7 @@ class PlaybackTapsTest {
             assertEquals(!start,first)
             for(i in 1 until n) {
                 val time=1000L+i/2
-                assertEquals(125L,taps.tap(time,first))
+                assertEquals(1080L-time,taps.tap(time,first))
             }
             val end=if(taps.pending) taps.consume(1180L) else first
             assertEquals(if(n%2==0) start else !start,end)
@@ -51,12 +51,44 @@ class PlaybackTapsTest {
         assertFalse(settleOpen(.2f,-5f))
         assertTrue(settleOpen(.9f,5f))
     }
-    @Test fun repeatedTapsAcrossOldDeadlineKeepLatestIntent() {
+    @Test fun continuousTapsNeverExtendDeadlineOrTrustStaleCallbacks() {
         val taps=PlaybackTaps()
         taps.tap(0L,false)
         assertTrue(taps.consume(0L))
-        for(time in listOf(60L,150L,240L)) assertEquals(125L,taps.tap(time,true))
-        assertFalse(taps.consume(365L))
+        assertEquals(60L,taps.tap(20L,false))
+        assertFalse(taps.target)
+        assertEquals(30L,taps.tap(50L,false))
+        assertTrue(taps.target)
+        assertEquals(1L,taps.tap(79L,true))
+        assertFalse(taps.consume(80L))
+        assertEquals(70L,taps.tap(90L,true))
+        assertTrue(taps.consume(160L))
+        assertEquals(0L,taps.tap(250L,true))
+        assertFalse(taps.consume(250L))
+    }
+
+    @Test fun burstsAcrossMultipleWindowsEndOnTheLastTap() {
+        for(start in listOf(false,true)) for(n in 1..100) {
+            val taps=PlaybackTaps()
+            var current=start
+            var deadline=0L
+            repeat(n) { i ->
+                val now=i*13L
+                if(taps.pending && now>=deadline) current=taps.consume(deadline)
+                val wait=taps.tap(now,current)
+                deadline=now+wait
+                assertTrue(wait in 0L..80L)
+                if(wait==0L) current=taps.consume(now)
+            }
+            if(taps.pending) current=taps.consume(deadline)
+            assertEquals(if(n%2==0) start else !start,current)
+        }
+    }
+
+    @Test fun releaseVelocityUsesPanelTravelAndStaysBounded() {
+        assertEquals(2f,panelVelocity(-800f,400f),.001f)
+        assertEquals(-5f,panelVelocity(8000f,100f),.001f)
+        assertEquals(0f,panelVelocity(0f,0f),.001f)
     }
 
     @Test fun skipsAccumulateAndRespectBounds() {
