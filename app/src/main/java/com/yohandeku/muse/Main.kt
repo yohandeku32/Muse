@@ -307,7 +307,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable fun Muse(p:MediaController,library:List<Song>,window:android.view.Window,scan:()->Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("muse",0) }
