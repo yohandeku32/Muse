@@ -1,0 +1,89 @@
+name: Songs UI check
+on:
+  push:
+    branches: [test/songs-sheet]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:assembleDebug :app:testDebugUnitTest
+      - run: |
+          sudo chmod 666 /dev/kvm
+          cat > test.py <<'PY'
+          import subprocess as sp, time, re, xml.etree.ElementTree as ET, wave
+          def shell(s): return sp.check_output(['adb','shell',s],text=True)
+          shell('wm size 720x1560; wm density 320')
+          sp.check_call(['adb','install','-g','app/build/outputs/apk/debug/app-debug.apk'])
+          with wave.open('test.wav','w') as w:
+              w.setparams((1,2,16000,0,'NONE','NONE'))
+              w.writeframes(bytes(16000*2*90))
+          for i in range(12):
+              path=f'/sdcard/Music/Song{i:02}.wav'
+              sp.check_call(['adb','push','test.wav',path])
+              shell('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://'+path)
+          time.sleep(5)
+          shell('am start -W -n com.yohandeku.muse/.Main')
+          time.sleep(6)
+          def snap(name):
+              with open(name+'.png','wb') as f:sp.check_call(['adb','exec-out','screencap','-p'],stdout=f)
+          def tap(label):
+              time.sleep(1)
+              shell('uiautomator dump /sdcard/ui.xml')
+              root=ET.fromstring(shell('cat /sdcard/ui.xml'))
+              for n in root.iter('node'):
+                  if label in (n.get('text'),n.get('content-desc')):
+                      l,t,r,b=map(int,re.findall(r'\d+',n.get('bounds')))
+                      shell(f'input tap {(l+r)//2} {(t+b)//2}')
+                      return
+              print([(n.get('text'),n.get('content-desc')) for n in root.iter('node')])
+              raise Exception(label)
+          tap('Play / Pause')
+          tap('Songs')
+          time.sleep(2)
+          snap('songs')
+          tap('Menu Song01')
+          time.sleep(2)
+          snap('menu')
+          tap('Play Next')
+          time.sleep(1)
+          assert 'PLAYING' in shell('dumpsys media_session')
+          tap('Menu Song01')
+          tap('Tambah ke favorit')
+          tap('Play Later')
+          tap('Menu Song01')
+          tap('Add to Playlist')
+          tap('Nama playlist')
+          shell('input text Mix')
+          shell('input keyevent 4')
+          tap('Simpan ke playlist')
+          tap('Playlist')
+          tap('Mix')
+          time.sleep(1)
+          snap('playlist')
+          tap('Menu Song01')
+          tap('Go to Album')
+          time.sleep(1)
+          assert 'FATAL EXCEPTION' not in shell('logcat -d -b crash')
+          PY
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: python3 test.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: songs-check
+          path: '*.png'
