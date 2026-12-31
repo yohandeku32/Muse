@@ -1,0 +1,45 @@
+name: Publish signed Muse 0.4.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.4.0.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: Muse-unsigned
+          run-id: 52968419332
+          github-token: ${{ github.token }}
+          path: build-input
+      - name: Verify offline signature and publish identical bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.0.apk
+          echo 'a42187eef71ccabe0667497b060eec89922ff8faf0281c98311626b35cdb1199  build-input/unsigned.apk' | sha256sum -c -
+          git diff --exit-code d143a4554f08697c76224700ca817ba897589c96 HEAD -- app settings.gradle
+          python3 ci/assemble_signed.py build-input/unsigned.apk ci/v0.4.0.signature.json "$apk"
+          echo "a01b52d4c3fa35f93faeb0dd74652128c8a70c2b3df336c8c467fa033bb08b4b  $apk" | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > verification
+          cat verification
+          grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb' verification
+          "$sdk/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='24' versionName='0.4.0'" metadata
+          if grep -q 'application-debuggable' metadata; then exit 1; fi
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create v0.4.0 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --title 'Muse v0.4.0' --notes 'Release R8 dengan Baseline Profile, optimasi transisi sampul dan antrean, serta penanganan swipe. Android 10+. Kunci rilis tetap mulai v0.4.0. Cadangkan data sebelum menghapus versi debug lama.'
+          gh release download v0.4.0 -p "$apk" -D verify
+          cmp "$apk" "verify/$apk"
