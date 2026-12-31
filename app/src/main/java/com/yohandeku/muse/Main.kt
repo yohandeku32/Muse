@@ -77,7 +77,8 @@ class Main : ComponentActivity() {
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         future.addListener({ controller = future.get() }, mainExecutor)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xffffc5b6))) {
@@ -181,7 +182,7 @@ private fun blurred(source:Bitmap):Bitmap {
             1.65f,-.16f,-.16f,0f,0f, -.16f,1.65f,-.16f,0f,0f,
             -.16f,-.16f,1.65f,0f,0f, 0f,0f,0f,1f,0f))))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(.4f),.31f to Color.Black.copy(.08f),
+            0f to Color.Black.copy(.53f),.31f to Color.Black.copy(.08f),
             .56f to Color.Black.copy(.53f),1f to Color.Black.copy(.87f))))
     }
 }
@@ -381,7 +382,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 placeholder={Text("Lagu, album, artis")},singleLine=true,shape=CircleShape)
             LazyColumn(Modifier.weight(1f)) {
                 if(page==0) item {
-                    val cards=recent.ifEmpty { library.distinctBy { it.album }.take(6) }
+                    val cards=recent.ifEmpty { library.take(6) }
                     Text(if(recent.isEmpty()) "Baru ditambahkan" else "Terakhir diputar",
                         fontWeight=FontWeight.Bold,fontSize=21.sp)
                     LazyRow(horizontalArrangement=Arrangement.spacedBy(14.dp),
@@ -488,6 +489,8 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 if(s==song && video!=null && f==1f) key(video) {
                     MotionCover(video,playing)
                 }
+                if(mode>0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
                 if(q>0) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     listOf(Color.Transparent,Color.Transparent,Color.Black.copy(.8f*q),if(q>0) Color.Black.copy(.92f) else Color.Transparent))))
             }
@@ -506,10 +509,10 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 Box(Modifier.offset(y=78.dp-30.dp*q)) { Timeline(p,song) }
                 Row(Modifier.align(Alignment.TopEnd).offset(y=151.dp*(1-q))
                     .fillMaxWidth(1f-.45f*q).height(80.dp-40.dp*q),
-                    horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                     listOf(Icons.Rounded.SkipPrevious,playIcon,Icons.Rounded.SkipNext).forEachIndexed { i,icon ->
-                        val end=12.dp
-                        val edge=48.dp
+                        val end=10.dp
+                        val edge=38.dp
                         val shape=when(i) {
                             0 -> RoundedCornerShape(edge,end,end,edge)
                             2 -> RoundedCornerShape(end,edge,edge,end)
@@ -530,10 +533,11 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 up=if(kotlin.math.abs(v)>450) v<0 else sheet.value>.45f
                 settle()
             })
-            Column(Modifier.offset(y=height-(bar+(panelH-bar)*q)*f).padding(horizontal=12.dp).fillMaxWidth().height(panelH)
+            Column(Modifier.offset(y=height-(bar+(panelH-bar)*q)*f).padding(horizontal=12.dp).fillMaxWidth()
+                .height((bar+(panelH-bar)*q)-bottom-5.dp)
                 .clip(RoundedCornerShape(23.dp)).background(dark.copy(.88f))
                 .border(1.dp,tint.copy(.16f),RoundedCornerShape(23.dp))
-                .padding(horizontal=19.dp).navigationBarsPadding()) {
+                .padding(horizontal=16.dp)) {
                 Column(Modifier.fillMaxWidth().then(dragQueue).clickable { up=!up }) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
                         .size(34.dp,5.dp).clip(CircleShape).background(tint.copy(.5f)))

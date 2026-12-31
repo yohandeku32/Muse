@@ -29,6 +29,7 @@ jobs:
         if: github.ref == 'refs/heads/feature/muse-020'
         with:
           api-level: 34
+          disable-animations: false
           arch: x86_64
           script: bash ci/device.sh
       - uses: actions/upload-artifact@v4
