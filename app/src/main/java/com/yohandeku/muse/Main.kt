@@ -245,7 +245,7 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
     }
 }
 
-@Composable private fun Glow(song:Song,opacity:Float,live:CoverTone?) {
+@Composable private fun Glow(song:Song,live:CoverTone?,opacity:()->Float) {
     val sourceTone=coverTone(song)
     val base=sourceTone?.texture
     val hue by animateColorAsState(live?.accent ?: sourceTone?.accent ?: Color.Gray,tween(920),label="Background hue")
@@ -253,7 +253,7 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
     val texture=base
     val motion=rememberInfiniteTransition(label="Drift")
     val phase=motion.animateFloat(0f,6.283185f,infiniteRepeatable(tween(16500,easing=LinearEasing)),label="Blur")
-    Box(Modifier.fillMaxSize().alpha(opacity).background(Color(0xff191919))) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha=opacity() }.background(Color(0xff191919))) {
         val solid=sourceTone?.solid
         if(solid!=null) {
             val lower=lerp(solid,Color.White,.12f)
@@ -589,23 +589,23 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     }
     fun toggle() {
         cancelSkip()
-        // Apply the first tap immediately. Collapse bursts without losing the final intent.
-        val now=SystemClock.uptimeMillis()
-        val wait=taps.tap(now,showPause)
+        val wait=taps.tap(SystemClock.uptimeMillis(),showPause)
         showPause=taps.target
-        run {
-            pendingTap?.cancel()
-            pendingTap=scope.launch(start=CoroutineStart.UNDISPATCHED) {
-                if(wait>0) delay(wait)
-                val target=taps.consume(SystemClock.uptimeMillis())
-                when(playbackAction(p.playbackState,p.playWhenReady,target)) {
-                    PlaybackAction.PREPARE -> { p.prepare(); p.play() }
-                    PlaybackAction.RESTART -> { p.seekToDefaultPosition(); p.play() }
-                    PlaybackAction.PLAY -> p.play()
-                    PlaybackAction.PAUSE -> p.pause()
-                    PlaybackAction.NONE -> Unit
+        // One main-thread job per window. Never cancel or restart it on another tap.
+        if(pendingTap?.isActive==true) return
+        pendingTap=scope.launch(start=CoroutineStart.UNDISPATCHED) {
+            if(wait>0L) delay(wait)
+            if(!taps.pending || !p.isConnected) { taps.reset(); showPause=p.wantsPlayback(); return@launch }
+            val target=taps.consume(SystemClock.uptimeMillis())
+            when(playbackAction(p.playbackState,p.playWhenReady,target)) {
+                PlaybackAction.PREPARE -> { p.prepare(); p.play() }
+                PlaybackAction.RESTART -> { p.seekToDefaultPosition(); p.play() }
+                PlaybackAction.PLAY -> p.play()
+                PlaybackAction.PAUSE -> p.pause()
+                PlaybackAction.NONE -> {
+                    // A remote controller can still be reporting the previous command.
+                    if(wait>0L) { if(target) p.play() else p.pause() }
                 }
-                showPause=target
             }
         }
     }
@@ -654,8 +654,12 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             override fun onIsPlayingChanged(isPlaying:Boolean) { playing=isPlaying }
             override fun onMediaItemTransition(item:MediaItem?,reason:Int) {
-                pendingTap?.cancel()
-                taps.reset()
+                // Explicit track changes already cancel taps. Preserve the user's
+                // intent across automatic transitions and repeat callbacks.
+                if(reason==Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                    pendingTap?.cancel()
+                    taps.reset()
+                }
                 index=p.currentMediaItemIndex.coerceIn(queue.indices)
             }
             override fun onPlayerError(error:PlaybackException) {
@@ -911,7 +915,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val slide = Modifier.draggable(rememberDraggableState { delta ->
             open.drag(delta,(h*.80f).coerceAtLeast(1f))
         }, Orientation.Vertical,enabled=!up && sheet.value==0f,onDragStopped={ v ->
-            expanded=open.release(v/density)
+            expanded=open.release(v/density,h*.80f/density)
         })
         if(f<1f) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
             .graphicsLayer {
@@ -950,13 +954,20 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
         }
         if(f>0f) Box(Modifier.fillMaxSize().alpha(f).background(Color.Black).then(slide)) {
-            val current=pager.currentPage.coerceIn(queue.indices)
-            val offset=pager.currentPageOffsetFraction
-            val other=(current+if(offset>0) 1 else -1).coerceIn(queue.indices)
-            val low=minOf(current,other)
-            Glow(queue[low],1f,if(low==index) movingTone else null)
-            if(other!=current) Glow(queue[maxOf(current,other)],(current+offset-low).coerceIn(0f,1f),if(maxOf(current,other)==index) movingTone else null)
-
+            // Read the continuous pager fraction only in the layer, not in the
+            // composition containing the entire library and playback controls.
+            val pair by remember(pager,queue.size) {
+                derivedStateOf {
+                    val current=pager.currentPage.coerceIn(queue.indices)
+                    val other=(current+pager.currentPageOffsetFraction.compareTo(0f)).coerceIn(queue.indices)
+                    minOf(current,other) to maxOf(current,other)
+                }
+            }
+            val (low,high)=pair
+            Glow(queue[low],if(low==index) movingTone else null) { 1f }
+            if(high!=low) Glow(queue[high],if(high==index) movingTone else null) {
+                (pager.currentPage-low+pager.currentPageOffsetFraction).coerceIn(0f,1f)
+            }
         }
         val panelH=height*.57f
         val bar=96.dp+bottom
@@ -971,7 +982,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         // Match the previous queue fade without resizing the video surface.
         val fadeHeight=size+(controlsY+16.dp-width)*mode*f*(1f-q)
         if(f==0f) Art(song,Modifier.offset(26.dp,miniY+8.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
-        else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(height-bar-234.dp-width)*mode*f).then(slide),
+        else HorizontalPager(pager,Modifier.offset { IntOffset(0,y.roundToPx()) }.fillMaxWidth().height(size+(height-bar-234.dp-width)*mode*f).then(slide),
             contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
             pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
             userScrollEnabled=expanded && !up && f==1f && q==0f,beyondViewportPageCount=1) { i ->
@@ -1005,7 +1016,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
 
         if(f>0f) CompositionLocalProvider(LocalContentColor provides ink) {
-            Box(Modifier.offset(y=controlsY+(1-f)*200.dp-12.dp*(1-q)).fillMaxWidth().padding(horizontal=22.dp).alpha(queueVisibility(f))) {
+            Box(Modifier.offset { IntOffset(0,(controlsY+(1-f)*200.dp-12.dp*(1-q)).roundToPx()) }.fillMaxWidth().padding(horizontal=22.dp).alpha(queueVisibility(f))) {
                 // One row follows the drag all the way into the compact header.
                 val t = q*q*(3f-2f*q)
                 val reserve = (t / .72f).coerceIn(0f,1f)
@@ -1048,9 +1059,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             val dragQueue=Modifier.draggable(rememberDraggableState { delta ->
                 sheet.drag(delta,queueTravel)
             },Orientation.Vertical,onDragStopped={ v ->
-                up=sheet.release(v/density)
+                up=sheet.release(v/density,queueTravel/density)
             })
-            Column(Modifier.offset(y=height-(bar+(panelH-bar)*q)*f).fillMaxWidth()
+            Column(Modifier.offset { IntOffset(0,(height-(bar+(panelH-bar)*q)*f).roundToPx()) }.fillMaxWidth()
                 .height(bar+(panelH-bar)*q).clipToBounds()
                 .graphicsLayer { alpha=queueVisibility(f) }
                 .padding(start=22.dp,end=22.dp,bottom=bottom)) {
@@ -1143,10 +1154,14 @@ private class PanelPosition {
         if((value==1f && delta<0f) || (value==0f && delta>0f)) return
         value=(value-delta/travel).coerceIn(.0001f,.9999f)
     }
-    fun release(speed:Float):Boolean {
+    var velocity=0f
+    fun release(speed:Float,travel:Float):Boolean {
         dragging=false
         revision++
-        return settleOpen(value,speed)
+        val target=settleOpen(value,speed)
+        val initial=panelVelocity(speed,travel)
+        velocity=if(target) initial.coerceAtLeast(0f) else initial.coerceAtMost(0f)
+        return target
     }
 }
 
@@ -1156,7 +1171,9 @@ private class PanelPosition {
     LaunchedEffect(target,generation,panel.dragging) {
         if(!panel.dragging) {
             val end=if(target) 1f else 0f
-            if(panel.value!=end) animate(panel.value,end,animationSpec=spring<Float>(
+            val initial=panel.velocity
+            panel.velocity=0f
+            if(panel.value!=end) animate(panel.value,end,initialVelocity=initial,animationSpec=spring<Float>(
                 dampingRatio=1f,stiffness=440f,visibilityThreshold=.0005f)) { position,_ ->
                 if(!panel.dragging && panel.revision==generation) panel.value=position.coerceIn(0f,1f)
             }
