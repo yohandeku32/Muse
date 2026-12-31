@@ -378,6 +378,90 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     }
 }
 
+@Composable private fun HomeProfile(prefs:android.content.SharedPreferences) {
+    var name by remember { mutableStateOf(prefs.getString("homeName","").orEmpty()) }
+    var edit by remember { mutableStateOf(false) }
+    Row(Modifier.clickable { edit=true },verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.size(42.dp).background(Color(0xff353740),CircleShape),Alignment.Center) {
+            if(name.isBlank()) Icon(Icons.Rounded.Person,"Atur nama")
+            else Text(name.take(1).uppercase(),fontWeight=FontWeight.Bold)
+        }
+        Column(Modifier.padding(start=11.dp)) {
+            Text("Home",fontSize=28.sp,lineHeight=32.sp,fontWeight=FontWeight.Bold)
+            Text(if(name.isBlank()) "Halo!" else "Halo, $name",fontSize=14.sp,color=Color.LightGray,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+    }
+    if(edit) {
+        var input by remember { mutableStateOf(name) }
+        AlertDialog(onDismissRequest={edit=false},title={Text("Nama panggilan")},
+            text={OutlinedTextField(input,{input=it.take(30)},singleLine=true)},
+            confirmButton={TextButton(onClick={
+                name=input.trim()
+                prefs.edit().putString("homeName",name).apply()
+                edit=false
+            }) { Text("Simpan") }},
+            dismissButton={TextButton(onClick={edit=false}) { Text("Batal") }})
+    }
+}
+
+@Composable private fun HomeHeading(label:String,all:()->Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal=18.dp).padding(top=10.dp),verticalAlignment=Alignment.CenterVertically) {
+        Text(label,Modifier.weight(1f),fontSize=18.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold)
+        Text("Lihat Semua",Modifier.clickable(onClick=all).padding(vertical=15.dp),fontSize=12.sp,color=Color.LightGray)
+    }
+}
+
+@Composable private fun HomeHero(track:Song,hasHistory:Boolean,resume:()->Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal=18.dp)) {
+        Text(if(hasHistory) "Terakhir Diputar" else "Dari Koleksi",Modifier.padding(vertical=10.dp),
+            fontSize=19.sp,fontWeight=FontWeight.SemiBold)
+        Box(Modifier.fillMaxWidth().heightIn(min=152.dp,max=260.dp).aspectRatio(2.12f)
+            .clip(RoundedCornerShape(16.dp)).clickable(onClick=resume)) {
+            Art(track,Modifier.matchParentSize(),true)
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.88f)))))
+            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end=8.dp)) {
+                    Text(track.artist,fontSize=13.sp,color=Color.LightGray,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(track.title,fontWeight=FontWeight.Bold,fontSize=18.sp,lineHeight=22.sp,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
+                Row(Modifier.background(Color.White,CircleShape).padding(horizontal=11.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.PlayArrow,null,Modifier.size(17.dp),tint=Color.Black)
+                    Text(if(hasHistory) "Lanjut Putar" else "Putar",fontSize=12.sp,color=Color.Black,fontWeight=FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun HomeGrid(tracks:List<Song>,play:(Song)->Unit) {
+    val columns=remember(tracks) { tracks.take(20).chunked(2) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cardWidth=((maxWidth-46.dp)/2).coerceIn(150.dp,245.dp)
+        LazyRow(contentPadding=PaddingValues(horizontal=18.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            items(columns) { pair ->
+                Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { track ->
+                        Row(Modifier.width(cardWidth).clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xff1e1f24)).border(1.dp,Color.White.copy(.065f),RoundedCornerShape(12.dp))
+                            .clickable { play(track) }.padding(8.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Art(track,Modifier.size(50.dp).clip(RoundedCornerShape(7.dp)))
+                            Column(Modifier.weight(1f).padding(start=8.dp)) {
+                                Text(track.title,fontWeight=FontWeight.SemiBold,fontSize=13.sp,lineHeight=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text(track.artist,fontSize=12.sp,lineHeight=16.sp,color=Color.LightGray,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Row(Modifier.background(Color.White.copy(.065f),RoundedCornerShape(4.dp)).padding(horizontal=4.dp),
+                                    verticalAlignment=Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.PlayArrow,null,Modifier.size(11.dp),tint=Color.LightGray)
+                                    Text(if(track.duration>0) time(track.duration) else "Putar",fontSize=10.sp,lineHeight=15.sp,color=Color.LightGray)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable fun Muse(p:MediaController,library:List<Song>,window:android.view.Window,scan:()->Unit) {
     val context = LocalContext.current
@@ -607,9 +691,20 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     val tabs=listOf("Home","Songs","Albums","Artists","Search")
     val icons=listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
         Icons.Rounded.Person,Icons.Rounded.Search)
-    val shown = remember(page,query,library,revision) {
+    var collection by remember(page) { mutableIntStateOf(0) }
+    BackHandler(page==0 && collection!=0 && !expanded && !options) { collection=0 }
+    val shown = remember(page,query,library,revision,collection,recent) {
         when(page) {
-            0 -> library.sortedByDescending { prefs.getBoolean(it.uri.toString(),false) }
+            0 -> if(collection==1) library else {
+                val artists=recent.map { it.artist }.toSet()
+                library.sortedByDescending {
+                    when {
+                        prefs.getBoolean(it.uri.toString(),false) -> 2
+                        it.artist in artists -> 1
+                        else -> 0
+                    }
+                }
+            }
             1 -> library.sortedBy { it.title.lowercase() }
             2 -> library.sortedBy { it.album }
             3 -> library.sortedBy { it.artist }
@@ -641,7 +736,14 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         }
         if(f<1f) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=top)) {
             Row(Modifier.padding(horizontal=18.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                if(page==0) {
+                    if(collection==0) Box(Modifier.weight(1f)) { HomeProfile(prefs) }
+                    else {
+                        Action(Icons.Rounded.ArrowBack,"Kembali") { collection=0 }
+                        Text(if(collection==1) "Baru Saja Ditambahkan" else "Rekomendasi",Modifier.weight(1f),fontWeight=FontWeight.Bold)
+                    }
+                    Action(Icons.Rounded.Search,"Cari") { query="";page=4 }
+                } else Column(Modifier.weight(1f)) {
                     Text("MUSE",color=Color.LightGray,fontWeight=FontWeight.Bold,letterSpacing=2.sp,fontSize=12.sp)
                     Text(tabs[page],fontSize=34.sp,lineHeight=40.sp,fontWeight=FontWeight.Bold)
                 }
@@ -672,42 +774,40 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             }
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Lagu, album, artis")},singleLine=true,shape=CircleShape)
-            key(page) {
+            key(page,collection) {
                 LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+166.dp)) {
-                    if(page==0) {
+                    if(page==0 && collection==0) {
                         item {
-                            val cards=recent.ifEmpty { library.take(6) }
-                            LazyRow(contentPadding=PaddingValues(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                                items(cards,key={it.uri.toString()}) { track ->
-                                    Box(Modifier.width(minOf(width*.88f,490.dp)).aspectRatio(1.78f)
-                                        .clip(RoundedCornerShape(18.dp)).clickable { startTrack(shown.indexOf(track)) }) {
-                                        Art(track,Modifier.fillMaxSize(),true)
-                                        Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                                            listOf(Color.Transparent,Color.Black.copy(.82f)))).padding(18.dp),Arrangement.Bottom) {
-                                            Text(if(recent.isEmpty()) "FROM YOUR LIBRARY" else "RECENTLY PLAYED",
-                                                fontSize=12.sp,letterSpacing=1.sp,fontWeight=FontWeight.Bold,color=Color.White)
-                                            Text(track.artist,fontWeight=FontWeight.Bold,fontSize=26.sp,lineHeight=30.sp,
-                                                color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
+                            val track=recent.firstOrNull() ?: library.first()
+                            HomeHero(track,recent.isNotEmpty()) {
+                                if(track==song && p.currentMediaItem?.mediaId==track.uri.toString() && p.mediaItemCount>0) {
+                                    if(!showPause) toggle()
+                                    expanded=true
+                                } else startTrack(shown.indexOf(track))
                             }
-                            Row(Modifier.clickable { page=1 }.padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
-                                Text("Recently Added",fontSize=21.sp,fontWeight=FontWeight.Bold)
-                                Icon(Icons.Rounded.ChevronRight,null,tint=Color.Gray)
-                            }
-                            LazyRow(contentPadding=PaddingValues(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                                items(library.take(20)) { track ->
-                                    Column(Modifier.width(minOf(width*.35f,180.dp)).clickable { startTrack(shown.indexOf(track)) }) {
-                                        Art(track,Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),true)
-                                        Info(track,Modifier.padding(top=6.dp),true)
-                                    }
-                                }
-                            }
-                            Text("Songs",Modifier.padding(16.dp),fontSize=21.sp,fontWeight=FontWeight.Bold)
+                            HomeHeading("Baru Saja Ditambahkan") { collection=1 }
+                            HomeGrid(library) { startTrack(shown.indexOf(it)) }
+                            HomeHeading("Rekomendasi") { collection=2 }
                         }
                     }
-                    itemsIndexed(if(page==0) shown.take(5) else shown,key={_,s->s.uri.toString()}) { i,s ->
+                    itemsIndexed(if(page==0 && collection==0) shown.take(5) else shown,key={_,s->s.uri.toString()}) { i,s ->
+                        if(page==0) {
+                            val uri=s.uri.toString()
+                            val liked=remember(uri,revision) { prefs.getBoolean(uri,false) }
+                            Row(Modifier.fillMaxWidth().clickable { startTrack(i) }.padding(horizontal=18.dp,vertical=7.dp),
+                                verticalAlignment=Alignment.CenterVertically) {
+                                Art(s,Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)))
+                                Info(s,Modifier.weight(1f).padding(horizontal=10.dp),true)
+                                Icon(if(song==s && playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,null,Modifier.size(16.dp),tint=Color.LightGray)
+                                if(s.duration>0) Text(time(s.duration),fontSize=13.sp,color=Color.LightGray)
+                                IconButton(onClick={prefs.edit().putBoolean(uri,!liked).apply();revision++}) {
+                                    Icon(if(liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        if(liked) "Hapus dari favorit" else "Tambah ke favorit",Modifier.size(20.dp),tint=if(liked) tint else Color.LightGray)
+                                }
+                            }
+                            HorizontalDivider(Modifier.padding(start=74.dp,end=18.dp),color=Color.White.copy(.08f))
+                            return@itemsIndexed
+                        }
                         val section=when(page) {
                             2 -> s.album.takeIf { shown.getOrNull(i-1)?.album!=it }
                             3 -> s.artist.takeIf { shown.getOrNull(i-1)?.artist!=it }
