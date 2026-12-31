@@ -747,9 +747,16 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     val tabs=remember { listOf("Home","Songs","Albums","Artists","Search") }
     val icons=remember { listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
         Icons.Rounded.Person,Icons.Rounded.Search) }
+    val lists=remember { context.getSharedPreferences("songPlaylists",0) }
+    var selected by remember { mutableStateOf<Song?>(null) }
+    var showLists by remember { mutableStateOf(false) }
+    var filter by remember(page) { mutableStateOf<SongFilter?>(null) }
+    fun leaveSongs() { if(filter!=null) filter=null else page=0 }
+    BackHandler(page==1 && !expanded && !options) { leaveSongs() }
     var collection by remember(page) { mutableIntStateOf(0) }
     BackHandler(page==0 && collection!=0 && !expanded && !options) { collection=0 }
-    val results by produceState<List<Song>>(library,page,query,library,revision,collection,recent) {
+    val results by produceState<List<Song>>(library,page,query,library,revision,collection,recent,filter) {
+        val currentFilter=filter
         val tab=page
         val search=query
         val section=collection
@@ -771,7 +778,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     favorites.addAll(rest)
                     favorites
                 }
-                1 -> library.sortedBy { it.title.lowercase() }
+                1 -> filterTracks(library,currentFilter,lists)
                 2 -> library.sortedBy { it.album }
                 3 -> library.sortedBy { it.artist }
                 else -> library.filter { (it.title+" "+it.artist+" "+it.album).contains(search,true) }
@@ -812,7 +819,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
         if(!opened) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=top)) {
             Row(Modifier.padding(horizontal=16.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) {
-                if(page==0) {
+                if(page==1) {
+                    IconButton(onClick={leaveSongs()},modifier=Modifier.size(44.dp).background(Color(0xff262626),CircleShape)) {
+                        Icon(Icons.Rounded.ArrowBack,"Kembali")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Action(Icons.Rounded.QueueMusic,"Playlist") { showLists=true }
+                } else if(page==0) {
                     if(collection==0) Box(Modifier.weight(1f)) { HomeProfile(prefs) }
                     else {
                         Action(Icons.Rounded.ArrowBack,"Kembali") { collection=0 }
@@ -850,8 +863,14 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Lagu, album, artis")},singleLine=true,shape=CircleShape)
-            key(page,collection) {
+            key(page,collection,filter) {
                 LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+152.dp)) {
+                    if(page==1) item(key="song-heading") {
+                        Text(filter?.title ?: "Songs",Modifier.padding(start=20.dp,end=20.dp,bottom=20.dp),
+                            fontSize=33.sp,lineHeight=39.sp,letterSpacing=(-.7).sp,fontWeight=FontWeight.Bold,
+                            maxLines=2,overflow=TextOverflow.Ellipsis)
+                        if(shown.isEmpty()) Text("Belum ada lagu yang tersedia",Modifier.padding(20.dp),color=Color.Gray)
+                    }
                     if(page==0 && collection==0) {
                         item {
                             val track=recent.firstOrNull() ?: library.first()
@@ -867,6 +886,12 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         }
                     }
                     itemsIndexed(if(page==0 && collection==0) shown.take(5) else shown,key={_,s->s.uri.toString()}) { i,s ->
+                        if(page==1) {
+                            val liked=remember(s.uri,revision) { prefs.getBoolean(s.uri.toString(),false) }
+                            TrackRow(s,i==0,i==shown.lastIndex,song==s && playing,liked,
+                                play={startTrack(i)},options={selected=s})
+                            return@itemsIndexed
+                        }
                         if(page==0) {
                             val uri=s.uri.toString()
                             val liked=remember(uri,revision) { prefs.getBoolean(uri,false) }
@@ -1113,7 +1138,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                                 maxLines=1,overflow=TextOverflow.Ellipsis)
                             if(j==0) Spacer(Modifier.width(48.dp))
                             if(j>0) Action(Icons.Rounded.ArrowUpward,"Naik") {
-                                val k=queue.indexOf(s)
+                                val k=index+1+j
                                 if(k<=index+1 || k !in 1 until p.mediaItemCount) return@Action
                                 queue=queue.toMutableList().apply { add(k-1,removeAt(k)) }
                                 p.moveMediaItem(k,k-1)
@@ -1124,6 +1149,45 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
+    }
+    if(selected!=null || showLists) {
+        val chosen=selected
+        val uri=chosen?.uri?.toString().orEmpty()
+        val liked=remember(uri,revision) { prefs.getBoolean(uri,false) }
+        SongMenu(chosen,lists,liked,dismiss={selected=null;showLists=false},
+            star={prefs.edit().putBoolean(uri,!liked).apply();revision++},
+            enqueue={next ->
+                if(chosen!=null && p.isConnected && p.mediaItemCount==queue.size) {
+                    cancelSkip()
+                    val pos=if(next) p.currentMediaItemIndex+1 else queue.size
+                    val updated=queue.toMutableList()
+                    updated.add(pos,chosen)
+                    p.addMediaItem(pos,chosen.item())
+                    queue=updated
+                    android.widget.Toast.makeText(context,if(next) "Diputar berikutnya" else "Ditambahkan ke akhir antrean",0).show()
+                } else android.widget.Toast.makeText(context,"Antrean belum siap",0).show()
+            },
+            browse={if(it.field=="added") revision++ else filter=it},
+            radio={
+                if(chosen!=null) scope.launch {
+                    val mix=withContext(Dispatchers.Default) {
+                        listOf(chosen)+library.filterNot { it.uri==chosen.uri }.shuffled()
+                            .sortedByDescending { it.artist==chosen.artist || it.album==chosen.album }.take(49)
+                    }
+                    if(p.isConnected) {
+                        cancelSkip()
+                        pendingTap?.cancel()
+                        taps.reset()
+                        index=0
+                        queue=mix
+                        p.setMediaItems(mix.map { it.item() },0,0L)
+                        p.prepare()
+                        p.play()
+                        expanded=true
+                    }
+                }
+            },
+            artwork={target=uri;pick.launch(arrayOf("video/*"))})
     }
     if(options) ModalBottomSheet({options=false},contentColor=Color.White,containerColor=dark,
         sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
