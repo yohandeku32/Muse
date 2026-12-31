@@ -15,7 +15,7 @@ internal fun playbackAction(state:Int, requested:Boolean, target:Boolean) = when
     else -> PlaybackAction.PLAY
 }
 
-// Main-thread only. The deadline stays fixed even if more taps arrive.
+// Send the leading command immediately, then wait for a quiet interval.
 internal class PlaybackTaps {
     private var nextAllowed=0L
     var pending=false
@@ -23,17 +23,35 @@ internal class PlaybackTaps {
     var target=false
         private set
     fun tap(now:Long,requested:Boolean):Long {
+        val burst=pending || now<nextAllowed
         target=if(pending) !target else !requested
         pending=true
-        return (nextAllowed-now).coerceAtLeast(0L)
+        return if(burst) 125L else 0L
     }
     fun consume(now:Long):Boolean {
         pending=false
-        nextAllowed=now+90L
+        nextAllowed=now+125L
         return target
     }
     fun reset() {
         pending=false
         nextAllowed=0L
+    }
+}
+
+internal fun settleOpen(position:Float,speedDp:Float):Boolean =
+    if(kotlin.math.abs(speedDp)>320f) speedDp<0f else position>=.5f
+
+internal fun queueVisibility(progress:Float):Float {
+    val t=((progress-.22f)/.5f).coerceIn(0f,1f)
+    return t*t*(3f-2f*t)
+}
+
+internal fun skipTarget(current:Int,step:Int,count:Int,loop:Boolean):Int {
+    val to=current+step
+    return when {
+        to in 0 until count -> to
+        step>0 && loop && count>0 -> 0
+        else -> -1
     }
 }
