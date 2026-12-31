@@ -922,11 +922,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
 
         val density=LocalDensity.current.density
         // Keep gesture input outside animated layers so the moving artwork never rescales drag deltas.
-        val slide = Modifier.draggable(rememberDraggableState { delta ->
-            open.drag(delta,(h*.80f).coerceAtLeast(1f))
-        }, Orientation.Vertical,enabled=!up && sheet.value==0f,onDragStopped={ v ->
-            expanded=open.release(v/density,h*.80f/density)
-        })
+        val slide = if(up || sheet.value!=0f) Modifier else Modifier.panelSwipe(open,h*.80f) { expanded=it }
         if(!opened) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
             .then(slide)
             .graphicsLayer {
@@ -1168,6 +1164,48 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     }
 }
 
+
+// Use the displacement from DOWN, including the final UP sample. On busy
+// devices several MOVE events can be batched into the last input frame.
+@Composable private fun Modifier.panelSwipe(panel:PanelPosition, travelPx:Float, settle:(Boolean)->Unit):Modifier {
+    val finish by rememberUpdatedState(settle)
+    return pointerInput(panel,travelPx) {
+        val travel=travelPx.coerceAtLeast(1f)
+        val slop=viewConfiguration.touchSlop
+        awaitEachGesture {
+            val pass=androidx.compose.ui.input.pointer.PointerEventPass.Initial
+            val down=awaitFirstDown(requireUnconsumed=false,pass=pass)
+            val tracker=androidx.compose.ui.input.pointer.util.VelocityTracker()
+            tracker.addPosition(down.uptimeMillis,down.position)
+            var owned=false
+            var last=down.position.y
+            try {
+                while(true) {
+                    val event=awaitPointerEvent(pass)
+                    val change=event.changes.firstOrNull { it.id==down.id } ?: break
+                    if(event.changes.size>1 || change.isConsumed) break
+                    val delta=change.position-down.position
+                    tracker.addPosition(change.uptimeMillis,change.position)
+                    if(!owned) {
+                        if(kotlin.math.abs(delta.x)>slop && kotlin.math.abs(delta.x)>=kotlin.math.abs(delta.y)) break
+                        if(kotlin.math.abs(delta.y)>slop) owned=true
+                    }
+                    if(owned) {
+                        change.consume()
+                        panel.drag(change.position.y-last,travel)
+                        last=change.position.y
+                    }
+                    if(!change.pressed) break
+                }
+            } finally {
+                if(owned) {
+                    val speed=tracker.calculateVelocity().y/density
+                    finish(panel.release(speed,travel/density))
+                }
+            }
+        }
+    }
+}
 
 private class PanelPosition {
     var value by mutableFloatStateOf(0f)
