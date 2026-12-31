@@ -283,22 +283,25 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         Box(Modifier.fillMaxWidth().height(21.dp),contentAlignment=Alignment.Center) {
             Text(time(position),Modifier.align(Alignment.CenterStart),fontSize=12.sp)
             if(label.isNotEmpty()) Row(
-                Modifier.clip(CircleShape).background(tint.copy(.14f))
-                    .border(.7.dp,tint.copy(.26f),CircleShape).padding(horizontal=8.dp),
+                Modifier.clip(RoundedCornerShape(4.dp)).background(Color.White.copy(.09f))
+                    .padding(horizontal=7.dp,vertical=2.dp),
                 verticalAlignment=Alignment.CenterVertically
             ) {
-                Canvas(Modifier.size(16.dp,12.dp)) {
-                    val curve=Path()
-                    for(i in 0..48) {
-                        val t=i/48f
-                        val x=size.width*t
-                        val y=center.y-size.height*.39f*kotlin.math.sin(t*15.708f)*kotlin.math.sin(t*3.14159f)
-                        if(i==0) curve.moveTo(x,y) else curve.lineTo(x,y)
+                Canvas(Modifier.size(15.dp,10.dp)) {
+                    val stroke=androidx.compose.ui.graphics.drawscope.Stroke(.85.dp.toPx(),cap=StrokeCap.Round)
+                    repeat(3) { i ->
+                        val start=size.width*(.04f+i*.155f)
+                        val span=size.width*.61f
+                        val curve=Path().apply {
+                            moveTo(start,center.y)
+                            cubicTo(start+span*.22f,-size.height*.95f,
+                                start+span*.78f,size.height*1.95f,start+span,center.y)
+                        }
+                        drawPath(curve,tint,style=stroke)
                     }
-                    drawPath(curve,tint,style=androidx.compose.ui.graphics.drawscope.Stroke(1.45.dp.toPx(),cap=StrokeCap.Round))
                 }
                 Spacer(Modifier.width(5.dp))
-                Text(label,fontWeight=FontWeight.SemiBold,fontSize=11.sp,lineHeight=15.sp,maxLines=1)
+                Text(label,color=tint,fontWeight=FontWeight.Medium,fontSize=11.sp,lineHeight=15.sp,maxLines=1)
             }
             Text("-"+time((length-position).coerceAtLeast(0)),Modifier.align(Alignment.CenterEnd),fontSize=12.sp)
         }
@@ -410,8 +413,6 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     }, tween(500))
     val tint=lerp(accent,Color.White,.74f)
     val dark=lerp(accent,Color.Black,.76f)
-    val queuePaint=Brush.linearGradient(listOf(lerp(accent,Color.Black,.62f).copy(.94f),
-        lerp(accent,Color.Black,.83f).copy(.97f)))
     var history by remember { mutableStateOf(prefs.getString("recent","").orEmpty().split("|")) }
     LaunchedEffect(id,playing) {
         if(playing) {
@@ -631,11 +632,9 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 up=if(kotlin.math.abs(v)>450) v<0 else sheet.value>.45f
                 settle()
             })
-            Column(Modifier.offset(y=height-(bar+(panelH-bar)*q)*f).padding(horizontal=12.dp).fillMaxWidth()
-                .height((bar+(panelH-bar)*q)-bottom-5.dp)
-                .clip(RoundedCornerShape(23.dp)).background(queuePaint)
-                .border(1.dp,tint.copy(.16f),RoundedCornerShape(23.dp))
-                .padding(horizontal=16.dp)) {
+            Column(Modifier.offset(y=height-(bar+(panelH-bar)*q)*f).fillMaxWidth()
+                .height(bar+(panelH-bar)*q)
+                .padding(start=22.dp,end=22.dp,bottom=bottom)) {
                 Column(Modifier.fillMaxWidth().then(dragQueue).clickable { up=!up }) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
                         .size(34.dp,5.dp).clip(CircleShape).background(tint.copy(.5f)))

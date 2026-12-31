@@ -56,7 +56,7 @@ internal suspend fun quality(context:Context,uri:Uri):String {
             reader.setDataSource(context,uri,null)
             val bits=(0 until reader.trackCount).firstNotNullOfOrNull { depth(reader.getTrackFormat(it)) }
             val result=when(bits ?: 0) {
-                in 24..32 -> "Hi-Res Lossless"
+                in 24..32 -> "Hi-Res"
                 in 8..23 -> "Lossless"
                 else -> ""
             }
