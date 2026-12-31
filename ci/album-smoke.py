@@ -1,5 +1,6 @@
 """Exercise the Albums tab with original silent media, never relying on network artwork."""
 import subprocess as sp
+import base64, zlib, struct
 import time
 import re
 import xml.etree.ElementTree as ET
@@ -20,6 +21,7 @@ def wait_for(label,timeout=30):
             if label in (n.get("text"),n.get("content-desc")):
                 return n
         time.sleep(.5)
+    snapshot("failure")
     raise AssertionError(f"Missing {label}: {labels(root)}")
 def tap(label):
     n=wait_for(label)
@@ -31,6 +33,16 @@ def snapshot(name):
     with open("album-captures/"+name+".png","wb") as f:
         sp.check_call(["adb","exec-out","screencap","-p"],stdout=f)
 
+# Original 90-second silent MP3 frames, compressed to keep CI independent of ffmpeg.
+SILENCE=zlib.decompress(base64.b64decode("eNrtzrEJgDAUBNAP7iMRJ7AQUmiZbRzPjRwgRtAR1OZdcQdXvXrkPSK63CqWaZ1LKdeM/ZBS+T61ebbHc388PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDzvef7MCfSrCtc="))
+def fixture(path,title,album,artist,track):
+    frames=b""
+    for key,value in [("TIT2",title),("TALB",album),("TPE1",artist),("TPE2",artist),("TRCK",str(track))]:
+        body=b"\0"+value.encode("latin1")
+        frames+=key.encode("ascii")+struct.pack(">I",len(body))+b"\0\0"+body
+    n=len(frames)
+    size=bytes((n>>shift)&127 for shift in (21,14,7,0))
+    Path(path).write_bytes(b"ID3\x03\x00\x00"+size+frames+SILENCE)
 shell("wm size 720x1560; wm density 320")
 shell("mkdir -p /sdcard/Music")
 for i,(title,album,artist,track) in enumerate([
@@ -39,11 +51,7 @@ for i,(title,album,artist,track) in enumerate([
         ("Third fixture","Beta Album","Sample Artist",1),
         ("Fourth fixture","Gamma Album","Sample Artist",1)]):
     file=f"fixture{i}.mp3"
-    sp.check_call(["ffmpeg","-hide_banner","-loglevel","error","-y","-f","lavfi","-i",
-        "anullsrc=r=16000:cl=mono","-t","90","-b:a","32k",
-        "-metadata",f"title={title}","-metadata",f"album={album}",
-        "-metadata",f"artist={artist}","-metadata",f"album_artist={artist}",
-        "-metadata",f"track={track}",file])
+    fixture(file,title,album,artist,track)
     dest="/sdcard/Music/"+file
     sp.check_call(["adb","push",file,dest])
     shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://"+dest)

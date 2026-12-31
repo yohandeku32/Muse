@@ -31,6 +31,12 @@ jobs:
           sha256sum unsigned.apk
           sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
           cp "$sdk/lib/apksigner.jar" apksigner.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Muse-unsigned
+          path: |
+            unsigned.apk
+            apksigner.jar
       - name: Prepare test signature
         run: |
           sudo chmod 666 /dev/kvm
@@ -49,9 +55,3 @@ jobs:
         with:
           name: Album-captures
           path: album-captures/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Muse-unsigned
-          path: |
-            unsigned.apk
-            apksigner.jar
