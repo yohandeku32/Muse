@@ -1,0 +1,43 @@
+name: Publish Muse 0.3.1
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.3.1.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle assembleDebug testDebugUnitTest
+      - name: Verify APK and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.3.1.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify "$apk"
+          "$(dirname "$tools")/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='9' versionName='0.3.1'" metadata
+          gh release download v0.3.0 -p Muse-v0.3.0.apk
+          "$tools" verify --print-certs Muse-v0.3.0.apk | grep 'certificate SHA-256' > old
+          "$tools" verify --print-certs "$apk" | grep 'certificate SHA-256' > new
+          if cmp -s old new; then echo SAME_SIGNER; else echo DIFFERENT_SIGNER; fi
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create v0.3.1 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --title "Muse v0.3.1" --notes "Enable Artwork animasi in Home settings and choose Immersive for online portrait artwork. Manual video takes priority. Uses track metadata for lookups, with silent video, caching and static fallback. Android 10+, debug signed. Back up preferences before changing builds."
+          gh release download v0.3.1 -p "$apk" -D verify
+          cmp "$apk" "verify/$apk"
