@@ -77,11 +77,12 @@ class Main : ComponentActivity() {
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         future.addListener({ controller = future.get() }, mainExecutor)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xffffc5b6))) {
-                Surface(Modifier.fillMaxSize(),color=Color(0xff111013)) {
+                Surface(contentColor=Color.White,modifier=Modifier.fillMaxSize(),color=Color(0xff030713)) {
                     val perm = if (Build.VERSION.SDK_INT >= 33) "android.permission.READ_MEDIA_AUDIO"
                         else "android.permission.READ_EXTERNAL_STORAGE"
                     var allowed by remember { mutableStateOf(checkSelfPermission(perm)==0) }
@@ -141,22 +142,48 @@ private val cache = object : android.util.LruCache<String,Bitmap>(32000) {
     }
 }
 
-@Composable fun Glow(song:Song,opacity:Float) {
-    val b = cover(song)
-    val colors = remember(b) {
-        val tiny = b?.let { Bitmap.createScaledBitmap(it,5,5,true) }
-        listOf(0 to 1,4 to 0,3 to 3,1 to 4).map { (x,y) ->
-            tiny?.let { Color(it.getPixel(x,y)) } ?: Color(0xff764659)
+// Blur once per cover, then animate the texture on the render layer.
+private fun blurred(source:Bitmap):Bitmap {
+    val n=40
+    val src=Bitmap.createScaledBitmap(source,n,n,true)
+    var pixels=IntArray(n*n)
+    src.getPixels(pixels,0,n,0,0,n,n)
+    repeat(6) { pass ->
+        pixels=IntArray(n*n) { pos ->
+            var r=0; var g=0; var b=0
+            for (d in -3..3) {
+                val x=(pos%n+if(pass%2==0) d else 0).coerceIn(0,n-1)
+                val y=(pos/n+if(pass%2==1) d else 0).coerceIn(0,n-1)
+                val c=pixels[y*n+x]
+                r+=c shr 16 and 255;g+=c shr 8 and 255;b+=c and 255
+            }
+            android.graphics.Color.rgb(r/7,g/7,b/7)
         }
     }
-    Box(Modifier.fillMaxSize().alpha(opacity).background(colors[2])) {
-        Canvas(Modifier.fillMaxSize()) {
-            colors.forEachIndexed { i,c ->
-                drawRect(Brush.radialGradient(listOf(c,c.copy(alpha=0f)),
-                    androidx.compose.ui.geometry.Offset(size.width*(i%2),size.height*(i/2)*.7f),size.width*.97f))
-            }
-            drawRect(Brush.verticalGradient(listOf(Color.Black.copy(.22f),Color.Black.copy(.42f),Color.Black.copy(.84f))))
-        }
+    return Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888)
+}
+
+@Composable fun Glow(song:Song,opacity:Float) {
+    val b=cover(song,160)
+    val texture=produceState<Bitmap?>(null,b) {
+        if(b!=null) value=withContext(Dispatchers.Default) { blurred(b) }
+    }.value
+    val motion=rememberInfiniteTransition(label="Drift")
+    val phase=motion.animateFloat(0f,6.283185f,infiniteRepeatable(tween(16500,easing=LinearEasing)),label="Blur")
+    Box(Modifier.fillMaxSize().alpha(opacity).background(Color(0xff142957))) {
+        if(texture!=null) Image(texture.asImageBitmap(),null,Modifier.fillMaxSize().graphicsLayer {
+            val angle=phase.value
+            scaleX=1.48f;scaleY=1.46f
+            translationX=size.width*.15f*kotlin.math.sin(angle)
+            translationY=size.height*.16f*kotlin.math.cos(angle)
+            rotationZ=5f*kotlin.math.sin(angle)
+        },contentScale=ContentScale.FillBounds,
+        colorFilter=ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+            1.65f,-.16f,-.16f,0f,0f, -.16f,1.65f,-.16f,0f,0f,
+            -.16f,-.16f,1.65f,0f,0f, 0f,0f,0f,1f,0f))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color.Black.copy(.53f),.31f to Color.Black.copy(.08f),
+            .56f to Color.Black.copy(.53f),1f to Color.Black.copy(.87f))))
     }
 }
 
@@ -165,21 +192,30 @@ private val cache = object : android.util.LruCache<String,Bitmap>(32000) {
 }
 @Composable fun Info(song:Song,mod:Modifier,small:Boolean=false) {
     Column(mod) {
-        Text(song.title,Modifier.basicMarquee(),fontSize=if(small) 15.sp else 25.sp,
+        val title=song.title.substringBefore(" (")
+        Text(if(small) song.title else title,fontSize=if(small) 15.sp else 28.sp,
+            overflow=TextOverflow.Ellipsis,color=Color.White,lineHeight=30.sp,
             fontWeight=FontWeight.Bold,maxLines=1)
-        Text(song.artist,color=Color.White.copy(.72f),maxLines=1,overflow=TextOverflow.Ellipsis,
-            fontSize=if(small) 13.sp else 19.sp)
+        if(!small && title!=song.title) Text(song.title.substringAfter(" (").removeSuffix(")"),
+            fontSize=19.sp,lineHeight=22.sp,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
+        Text(song.artist,color=Color.White.copy(.81f),maxLines=1,overflow=TextOverflow.Ellipsis,
+            fontSize=if(small) 13.sp else 16.sp)
     }
 }
 fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
 
-@Composable fun Timeline(p:Player,song:Song) {
+@Composable fun Timeline(p:Player,song:Song,playing:Boolean,tint:Color) {
+    var dragging by remember(song) { mutableStateOf(false) }
+    val amplitude=animateFloatAsState(if(playing && !dragging) 1f else 0f,tween(310),label="Squiggle")
+    val phase=rememberInfiniteTransition(label="Progress").animateFloat(
+        0f,6.283185f,infiniteRepeatable(tween(1350,easing=LinearEasing)),label="Wave")
+    val wave=remember { Path() }
     var position by remember(song) { mutableLongStateOf(0) }
     var length by remember(song) { mutableLongStateOf(1) }
     LaunchedEffect(song) {
         while(true) {
             length=p.duration.coerceAtLeast(1)
-            position=p.currentPosition
+            if(!dragging) position=p.currentPosition
             delay(250)
         }
     }
@@ -192,16 +228,37 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     fun seek(x:Float) {
                         position=(length*(x/size.width).coerceIn(0f,1f)).toLong()
                     }
-                    seek(first.position.x)
-                    drag(first.id) { seek(it.position.x);it.consume() }
-                    p.seekTo(position)
+                    dragging=true
+                    try {
+                        seek(first.position.x)
+                        drag(first.id) { seek(it.position.x);it.consume() }
+                        p.seekTo(position)
+                    } finally { dragging=false }
                 }
             }) {
                 val x=3.dp.toPx()+fraction*(size.width-6.dp.toPx())
                 val a=androidx.compose.ui.geometry.Offset(0f,center.y)
-                drawLine(Color.White.copy(.25f),a,a.copy(x=size.width),3.dp.toPx(),StrokeCap.Round)
-                drawLine(Color.White,a,a.copy(x=x),3.dp.toPx())
-                drawLine(Color.White,a.copy(x=x,y=3f),a.copy(x=x,y=size.height-3f),3.dp.toPx(),StrokeCap.Round)
+                val gap=7.dp.toPx()
+                val end=x-gap
+                val stroke=3.dp.toPx()
+                if(x+gap<size.width) drawLine(tint.copy(.38f),a.copy(x=x+gap),
+                    a.copy(x=size.width),stroke,StrokeCap.Round)
+                if(end>0f) {
+                    val period=24.dp.toPx()
+                    val height=3.4f.dp.toPx()*amplitude.value
+                    val shift=if(height>0f) phase.value else 0f
+                    wave.reset()
+                    wave.moveTo(0f,center.y)
+                    var u=0f
+                    while(u<end) {
+                        u=minOf(end,u+1.dp.toPx())
+                        val taper=(minOf(u,end-u)/gap).coerceIn(0f,1f)
+                        wave.lineTo(u,center.y+height*taper*kotlin.math.sin(6.283185f*u/period-shift))
+                    }
+                    drawPath(wave,tint,style=androidx.compose.ui.graphics.drawscope.Stroke(
+                        width=stroke,cap=StrokeCap.Round,join=StrokeJoin.Round))
+                }
+                drawLine(Color.White,a.copy(x=x,y=7.dp.toPx()),a.copy(x=x,y=size.height-7.dp.toPx()),3.dp.toPx(),StrokeCap.Round)
             }
         }
         Row(Modifier.fillMaxWidth(),Arrangement.SpaceBetween) {
@@ -287,10 +344,23 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     val playIcon = if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
     val art = cover(song)
     val tint by animateColorAsState(remember(art) {
-        val sample=art?.let { Bitmap.createScaledBitmap(it,1,1,true) }
-        lerp(sample?.let { Color(it.getPixel(0,0)) } ?: Color(0xfff09281),Color.White,.72f)
+        val sample=art?.let { Bitmap.createScaledBitmap(it,8,8,true) }
+        val vivid=(0..63).map { i->sample?.let { Color(it.getPixel(i%8,i/8)) } ?: Color(0xff336dff) }
+            .maxBy { c -> maxOf(c.red,c.green,c.blue)-minOf(c.red,c.green,c.blue) }
+        lerp(vivid,Color.White,.74f)
     }, tween(500))
-    val dark = lerp(tint,Color.Black,.81f)
+    val dark = lerp(tint,Color(0xff010b21),.87f)
+    var history by remember { mutableStateOf(prefs.getString("recent","").orEmpty().split("|")) }
+    LaunchedEffect(id,playing) {
+        if(playing) {
+            history=(listOf(id)+history.filter { it!=id && it.isNotEmpty() }).take(14)
+            prefs.edit().putString("recent",history.joinToString("|")).apply()
+        }
+    }
+    val recent=remember(library,history) {
+        val songs=library.associateBy { it.uri.toString() }
+        history.mapNotNull { songs[it] }
+    }
     val open = remember { Animatable(0f) }
     val sheet = remember { Animatable(0f) }
     fun settle() {
@@ -320,8 +390,16 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val q=sheet.value
         val navHeight=80.dp+bottom
         val miniY=height-navHeight-68.dp
+        if(f<1f) {
+            Box(Modifier.fillMaxSize().background(Brush.radialGradient(
+                listOf(lerp(dark,Color(0xff074ba9),.45f),Color.Transparent),
+                center=androidx.compose.ui.geometry.Offset(constraints.maxWidth*.67f,0f),
+                radius=constraints.maxWidth*.86f)))
+        }
         if(f<1f) Column(Modifier.safeDrawingPadding().padding(horizontal=16.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
+                if(page==0) Image(androidx.compose.ui.res.painterResource(R.drawable.muse),null,
+                    Modifier.padding(end=10.dp).size(43.dp).clip(RoundedCornerShape(11.dp)))
                 Text(if(page==0) "Muse" else tabs[page],Modifier.weight(1f).padding(vertical=18.dp),
                     fontSize=34.sp,fontWeight=FontWeight.Bold)
                 Action(Icons.Rounded.Refresh,"Pindai ulang",scan)
@@ -329,6 +407,29 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),
                 placeholder={Text("Lagu, album, artis")},singleLine=true,shape=CircleShape)
             LazyColumn(Modifier.weight(1f)) {
+                if(page==0) item {
+                    val cards=recent.ifEmpty { library.take(6) }
+                    Text(if(recent.isEmpty()) "Baru ditambahkan" else "Terakhir diputar",
+                        fontWeight=FontWeight.Bold,fontSize=21.sp)
+                    LazyRow(horizontalArrangement=Arrangement.spacedBy(14.dp),
+                        modifier=Modifier.padding(vertical=14.dp)) {
+                        items(cards) { s->
+                            Column(Modifier.width((width-46.dp)/2).clickable {
+                                val i=shown.indexOf(s)
+                                if(i>=0) {
+                                    queue=shown;index=i
+                                    p.setMediaItems(shown.map { it.item() },i,0L)
+                                    p.prepare();p.play();expanded=true
+                                }
+                            }) {
+                                Art(s,Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)),true)
+                                Info(s,Modifier.padding(top=7.dp),true)
+                            }
+                        }
+                    }
+                    Text("Koleksi",fontWeight=FontWeight.Bold,fontSize=22.sp,
+                        modifier=Modifier.padding(vertical=6.dp))
+                }
                 itemsIndexed(shown,key={_,s->s.uri.toString()}) { i,s ->
                     if(page==2 && shown.getOrNull(i-1)?.album!=s.album)
                         Text(s.album,Modifier.padding(vertical=16.dp),color=tint,fontWeight=FontWeight.Bold)
@@ -349,7 +450,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 }
             }
             Spacer(Modifier.height(78.dp))
-            Row(Modifier.fillMaxWidth().height(60.dp).clip(CircleShape).background(Color(0xff252528)),
+            Row(Modifier.fillMaxWidth().height(60.dp).clip(CircleShape).background(Color(0xff121d30)),
                 Arrangement.SpaceEvenly,Alignment.CenterVertically) {
                 icons.forEachIndexed { i,icon ->
                     Row(Modifier.clip(CircleShape).background(if(page==i) Color.White.copy(.15f) else Color.Transparent)
@@ -368,7 +469,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             settle()
         })
         if(f<1f) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(65.dp)
-            .alpha(1-f).clip(RoundedCornerShape(22.dp)).background(dark).then(slide)
+            .alpha(1-f).clip(RoundedCornerShape(22.dp)).background(Brush.horizontalGradient(listOf(dark,lerp(dark,tint,.13f)))).border(1.dp,tint.copy(.22f),RoundedCornerShape(22.dp)).then(slide)
             .clickable { expanded=true }.padding(start=70.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Info(song,Modifier.weight(1f),true)
             FilledIconButton(::toggle,colors=IconButtonDefaults.filledIconButtonColors(containerColor=tint)) {
@@ -387,29 +488,35 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 .clip(CircleShape).background(tint.copy(.55f)))
         }
         val panelH=height*.57f
-        val bar=86.dp+bottom
-        val controlsY=(height-bar-242.dp)*(1-q)+(height-panelH-120.dp)*q
-        val artSize=if(full) width else minOf(width*.775f,(controlsY-top-45.dp).coerceAtLeast(90.dp))
+        val bar=96.dp+bottom
+        val controlsY=(height-bar-250.dp)*(1-q)+(height-panelH-120.dp)*q
+        val mode by animateFloatAsState(if(full) 1f else 0f,tween(460),label="Immersive")
+        val square=minOf(width*.775f,(controlsY-top-23.dp).coerceAtLeast(90.dp))
+        val artSize=square+(width-square)*mode
         val size=48.dp+(artSize-48.dp)*f+(width-artSize)*q
-        val y=miniY+8.dp+((if(full) 0.dp else (controlsY+top-artSize)/2)-miniY-8.dp)*f*(1-q) -
+        val y=miniY+8.dp+(((controlsY+top-square)/2*(1-mode))-miniY-8.dp)*f*(1-q) -
             (miniY+8.dp)*q
         val x=22.dp*(1-f)+(width-size)/2*f
-        HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size).then(slide),
+        HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(controlsY+16.dp-width)*mode*f*(1-q)).then(slide),
             contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
             pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
             userScrollEnabled=expanded && !up,beyondViewportPageCount=1) { i ->
             val s=queue.getOrNull(i) ?: return@HorizontalPager
-            Box(Modifier.fillMaxSize().then(if(full && q==0f) Modifier
+            Box(Modifier.fillMaxSize().then(if(mode>0 && q==0f) Modifier
                 .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    drawRect(Brush.verticalGradient(0f to Color.Black,.70f to Color.Black,1f to Color.Transparent),blendMode=BlendMode.DstIn)
-                } else Modifier).clip(RoundedCornerShape(if(full) 10.dp*(1-f) else (10.dp+9.dp*f)*(1-q)))
-                .clickable { if(!expanded) expanded=true else if(up) up=false }) {
+                    drawRect(Brush.verticalGradient(0f to Color.Black,.63f to Color.Black,1f to Color.Black.copy(1f-mode*f)),blendMode=BlendMode.DstIn)
+                } else Modifier).clip(RoundedCornerShape((10.dp+9.dp*f)*(1-q)*(1-mode*f)))
+                .clickable { if(!expanded) expanded=true else if(up) up=false else {
+                    full=!full;prefs.edit().putBoolean("full",full).apply()
+                } }) {
                 Art(s,Modifier.fillMaxSize(),true)
                 if(s==song && video!=null && f==1f) key(video) {
                     MotionCover(video,playing)
                 }
+                if(mode>0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
                 if(q>0) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     listOf(Color.Transparent,Color.Transparent,Color.Black.copy(.8f*q),if(q>0) Color.Black.copy(.92f) else Color.Transparent))))
             }
@@ -425,13 +532,13 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                         Action(Icons.Rounded.MoreHoriz,"Options") { options=true }
                     }
                 }
-                Box(Modifier.offset(y=64.dp-16.dp*q)) { Timeline(p,song) }
-                Row(Modifier.align(Alignment.TopEnd).offset(y=145.dp*(1-q))
+                Box(Modifier.offset(y=78.dp-30.dp*q)) { Timeline(p,song,playing,tint) }
+                Row(Modifier.align(Alignment.TopEnd).offset(y=151.dp*(1-q))
                     .fillMaxWidth(1f-.45f*q).height(80.dp-40.dp*q),
-                    horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                     listOf(Icons.Rounded.SkipPrevious,playIcon,Icons.Rounded.SkipNext).forEachIndexed { i,icon ->
-                        val end=12.dp
-                        val edge=48.dp
+                        val end=10.dp
+                        val edge=38.dp
                         val shape=when(i) {
                             0 -> RoundedCornerShape(edge,end,end,edge)
                             2 -> RoundedCornerShape(end,edge,edge,end)
@@ -452,9 +559,11 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 up=if(kotlin.math.abs(v)>450) v<0 else sheet.value>.45f
                 settle()
             })
-            Column(Modifier.offset(y=height-(bar+(panelH-bar)*q)*f).fillMaxWidth().height(panelH)
-                .clip(RoundedCornerShape(topStart=28.dp,topEnd=28.dp)).background(dark)
-                .padding(horizontal=19.dp).navigationBarsPadding()) {
+            Column(Modifier.offset(y=height-(bar+(panelH-bar)*q)*f).padding(horizontal=12.dp).fillMaxWidth()
+                .height((bar+(panelH-bar)*q)-bottom-5.dp)
+                .clip(RoundedCornerShape(23.dp)).background(dark.copy(.88f))
+                .border(1.dp,tint.copy(.16f),RoundedCornerShape(23.dp))
+                .padding(horizontal=16.dp)) {
                 Column(Modifier.fillMaxWidth().then(dragQueue).clickable { up=!up }) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
                         .size(34.dp,5.dp).clip(CircleShape).background(tint.copy(.5f)))
@@ -487,7 +596,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             }
         }
     }
-    if(options) ModalBottomSheet({options=false},containerColor=dark,
+    if(options) ModalBottomSheet({options=false},contentColor=Color.White,containerColor=dark,
         sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.padding(horizontal=24.dp).padding(bottom=24.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
@@ -508,7 +617,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             fun closeTo(search:String) { query=search;page=4;expanded=false;options=false }
             listOf("Lihat album" to { closeTo(song.album) },
                 "Lihat artis" to { closeTo(song.artist) },
-                (if(full) "Gunakan sampul persegi" else "Gunakan sampul penuh") to {
+                (if(full) "Ambient" else "Immersive") to {
                     full=!full;prefs.edit().putBoolean("full",full).apply();options=false
                 },
                 "Pilih video artwork" to { target=id;pick.launch(arrayOf("video/*"));options=false },

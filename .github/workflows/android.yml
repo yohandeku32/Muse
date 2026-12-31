@@ -19,3 +19,21 @@ jobs:
         with:
           name: Muse-debug
           path: app/build/outputs/apk/debug/*.apk
+      - name: Prepare device and silent test media
+        if: github.ref == 'refs/heads/feature/muse-020'
+        run: |
+          sudo chmod 666 /dev/kvm
+          python3 -m pip install pillow imageio-ffmpeg
+          python3 ci/visual.py prepare
+      - uses: reactivecircus/android-emulator-runner@v2
+        if: github.ref == 'refs/heads/feature/muse-020'
+        with:
+          api-level: 34
+          disable-animations: false
+          arch: x86_64
+          script: bash ci/device.sh
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/feature/muse-020'
+        with:
+          name: visual-check
+          path: captures/

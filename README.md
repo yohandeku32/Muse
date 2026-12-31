@@ -1,5 +1,9 @@
 # Muse
 
-Local Android music player. Select a song, swipe across the artwork to change tracks, drag down to minimize or pull Up Next to expand. Attach a silent looping video via the track menu. Artwork videos are user supplied, with no Apple Music account or downloads required.
+Local Android 10+ music player built with Compose and Media3.
 
-Build with Gradle 8.9, JDK 17 and Android SDK 35 using `gradle assembleDebug`. The Muse workflow uploads a debug APK for testing.
+Tap a cover in the player to switch between Ambient and Immersive. The blur follows the album image and moves with Android animations enabled. Drag down to minimize, swipe across the cover to change tracks, or pull Up Next to expand. Attach your own looping video in the track menu. No Apple Music downloads.
+
+Home shows newly added tracks until you start listening. Recent playback history and favorites stay on the device.
+
+Build with Gradle 8.9, JDK 17 and Android SDK 35 using `gradle assembleDebug`. Test builds are debug signed.
