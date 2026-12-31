@@ -36,6 +36,7 @@ import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 
 class Playback : MediaSessionService() {
     private lateinit var session: MediaSession
@@ -121,21 +122,37 @@ class Main : ComponentActivity() {
 private val cache = object : android.util.LruCache<String,Bitmap>(32000) {
     override fun sizeOf(key:String,value:Bitmap) = value.byteCount/1024
 }
+// Shared per-key reads prevent the pager, palette and prefetch from decoding in parallel.
+private val locks=Array(32) { kotlinx.coroutines.sync.Mutex() }
+private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
+    val key="$px:${song.uri}"
+    cache.get(key)?.let { return it }
+    val lock=locks[key.hashCode() and 31]
+    lock.lock()
+    try {
+        cache.get(key)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val bitmap=try { resolver.loadThumbnail(song.uri, Size(px,px),null) }
+                catch (_:java.io.IOException) { null }
+                catch (_:SecurityException) { null }
+                catch (_:IllegalArgumentException) { null }
+            bitmap?.also { cache.put(key,it) }
+        }
+    } finally { lock.unlock() }
+}
+
 @Composable fun cover(song:Song,px:Int=1000): Bitmap? {
-    val resolver = LocalContext.current.contentResolver
-    val cacheKey = "$px:${song.uri}"
+    val resolver=LocalContext.current.contentResolver
+    val cacheKey="$px:${song.uri}"
     return key(cacheKey) {
         produceState(cache.get(cacheKey)) {
-            if (value==null) value = withContext(Dispatchers.IO) {
-                runCatching { resolver.loadThumbnail(song.uri, Size(px,px),null) }
-                    .getOrNull()?.also { cache.put(cacheKey,it) }
-            }
+            if(value==null) value=readArt(resolver,song,px)
         }.value
     }
 }
 
 @Composable fun Art(song:Song,m:Modifier,large:Boolean=false) {
-    val bitmap = cover(song,if(large) 1000 else 160)
+    val bitmap = cover(song,if(large) 1000 else 160) ?: if(large) cover(song,160) else null
     Box(m.background(Brush.linearGradient(listOf(Color(0xff7b505a),Color(0xff282339)))),Alignment.Center) {
         if (bitmap!=null) Image(bitmap.asImageBitmap(),song.album,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
         else Icon(Icons.Rounded.MusicNote,null,Modifier.fillMaxSize(.32f))
@@ -261,9 +278,29 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 drawLine(Color.White,a.copy(x=x,y=7.dp.toPx()),a.copy(x=x,y=size.height-7.dp.toPx()),3.dp.toPx(),StrokeCap.Round)
             }
         }
-        Row(Modifier.fillMaxWidth(),Arrangement.SpaceBetween) {
-            Text(time(position),fontSize=12.sp)
-            Text("-"+time((length-position).coerceAtLeast(0)),fontSize=12.sp)
+        val context=LocalContext.current
+        val label=key(song.uri) { produceState("") { value=quality(context,song.uri) }.value }
+        Box(Modifier.fillMaxWidth().height(21.dp),contentAlignment=Alignment.Center) {
+            Text(time(position),Modifier.align(Alignment.CenterStart),fontSize=12.sp)
+            if(label.isNotEmpty()) Row(
+                Modifier.clip(CircleShape).background(tint.copy(.14f))
+                    .border(.7.dp,tint.copy(.26f),CircleShape).padding(horizontal=8.dp),
+                verticalAlignment=Alignment.CenterVertically
+            ) {
+                Canvas(Modifier.size(16.dp,12.dp)) {
+                    val curve=Path()
+                    for(i in 0..48) {
+                        val t=i/48f
+                        val x=size.width*t
+                        val y=center.y-size.height*.39f*kotlin.math.sin(t*15.708f)*kotlin.math.sin(t*3.14159f)
+                        if(i==0) curve.moveTo(x,y) else curve.lineTo(x,y)
+                    }
+                    drawPath(curve,tint,style=androidx.compose.ui.graphics.drawscope.Stroke(1.45.dp.toPx(),cap=StrokeCap.Round))
+                }
+                Spacer(Modifier.width(5.dp))
+                Text(label,fontWeight=FontWeight.SemiBold,fontSize=11.sp,lineHeight=15.sp,maxLines=1)
+            }
+            Text("-"+time((length-position).coerceAtLeast(0)),Modifier.align(Alignment.CenterEnd),fontSize=12.sp)
         }
     }
 }
@@ -302,13 +339,13 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     fun select(i:Int) {
         if(i in queue.indices) {
             p.seekToDefaultPosition(i)
-            p.prepare()
+            if(p.playbackState==Player.STATE_IDLE) p.prepare()
             p.play()
         }
     }
     fun move(step:Int) {
-        val dest = index+step
-        if(dest in queue.indices) scope.launch { pager.animateScrollToPage(dest,animationSpec=tween(350)) }
+        val dest = p.currentMediaItemIndex+step
+        if(dest in queue.indices) select(dest)
         else if(step<0) p.seekTo(0)
         else if(repeat==Player.REPEAT_MODE_ALL) select(0)
     }
@@ -330,29 +367,55 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         p.addListener(listener)
         onDispose { p.removeListener(listener) }
     }
-    LaunchedEffect(index,expanded) {
-        if(pager.settledPage!=index && !pager.isScrollInProgress) pager.scrollToPage(index)
-    }
+    // Playback drives button skips immediately. Only an actual drag can seek from the pager.
+    var userPaging by remember { mutableStateOf(false) }
     LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }.collect { i ->
-            if(pager.currentPage==i && i!=index && expanded && pager.isScrollInProgress.not()) select(i)
+        pager.interactionSource.interactions.collect { event ->
+            if(event is androidx.compose.foundation.interaction.DragInteraction.Start) userPaging=true
         }
     }
+    LaunchedEffect(userPaging) {
+        if(userPaging) {
+            snapshotFlow { pager.isScrollInProgress }.first { !it }
+            val dest=pager.settledPage
+            userPaging=false
+            if(expanded && dest!=index) select(dest)
+        }
+    }
+    LaunchedEffect(index,expanded,userPaging) {
+        if(!userPaging) {
+            if(expanded && kotlin.math.abs(pager.currentPage-index)==1)
+                pager.animateScrollToPage(index,animationSpec=tween(160))
+            else pager.scrollToPage(index)
+        }
+    }
+    LaunchedEffect(index,queue) {
+        for(offset in listOf(0,1,-1,2,3,4)) {
+            val track=queue.getOrNull(index+offset) ?: continue
+            readArt(context.contentResolver,track,160)
+            if(offset<=3) readArt(context.contentResolver,track,1000)
+        }
+    }
+
     BackHandler(options || up || expanded || query.isNotEmpty()) {
         when { options->options=false;up->up=false;expanded->expanded=false;else->query="" }
     }
     val playIcon = if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
-    val art = cover(song)
-    val tint by animateColorAsState(remember(art) {
+    val art = cover(song,160)
+    val accent by animateColorAsState(remember(art) {
         val sample=art?.let { Bitmap.createScaledBitmap(it,8,8,true) }
         val vivid=(0..63).map { i->sample?.let { Color(it.getPixel(i%8,i/8)) } ?: Color(0xff336dff) }
             .maxBy { c -> maxOf(c.red,c.green,c.blue)-minOf(c.red,c.green,c.blue) }
-        lerp(vivid,Color.White,.74f)
+        vivid
     }, tween(500))
-    val dark = lerp(tint,Color(0xff010b21),.87f)
+    val tint=lerp(accent,Color.White,.74f)
+    val dark=lerp(accent,Color.Black,.76f)
+    val queuePaint=Brush.linearGradient(listOf(lerp(accent,Color.Black,.62f).copy(.94f),
+        lerp(accent,Color.Black,.83f).copy(.97f)))
     var history by remember { mutableStateOf(prefs.getString("recent","").orEmpty().split("|")) }
     LaunchedEffect(id,playing) {
         if(playing) {
+            delay(400)
             history=(listOf(id)+history.filter { it!=id && it.isNotEmpty() }).take(14)
             prefs.edit().putString("recent",history.joinToString("|")).apply()
         }
@@ -472,6 +535,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             .alpha(1-f).clip(RoundedCornerShape(22.dp)).background(Brush.horizontalGradient(listOf(dark,lerp(dark,tint,.13f)))).border(1.dp,tint.copy(.22f),RoundedCornerShape(22.dp)).then(slide)
             .clickable { expanded=true }.padding(start=70.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Info(song,Modifier.weight(1f),true)
+            Action(Icons.Rounded.SkipPrevious,"Previous") { move(-1) }
             FilledIconButton(::toggle,colors=IconButtonDefaults.filledIconButtonColors(containerColor=tint)) {
                 Icon(playIcon,"Play / Pause",tint=dark)
             }
@@ -484,8 +548,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             val low=minOf(current,other)
             Glow(queue[low],1f)
             if(other!=current) Glow(queue[maxOf(current,other)],(current+offset-low).coerceIn(0f,1f))
-            Box(Modifier.align(Alignment.TopCenter).padding(top=top+10.dp).size(35.dp,5.dp)
-                .clip(CircleShape).background(tint.copy(.55f)))
+
         }
         val panelH=height*.57f
         val bar=96.dp+bottom
@@ -497,16 +560,17 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val y=miniY+8.dp+(((controlsY+top-square)/2*(1-mode))-miniY-8.dp)*f*(1-q) -
             (miniY+8.dp)*q
         val x=22.dp*(1-f)+(width-size)/2*f
-        HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(controlsY+16.dp-width)*mode*f*(1-q)).then(slide),
+        if(f==0f) Art(song,Modifier.offset(22.dp,miniY+8.dp).size(48.dp).clip(RoundedCornerShape(11.dp)).clickable { expanded=true })
+        else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(controlsY+16.dp-width)*mode*f*(1-q)).then(slide),
             contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
             pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
             userScrollEnabled=expanded && !up,beyondViewportPageCount=1) { i ->
             val s=queue.getOrNull(i) ?: return@HorizontalPager
-            Box(Modifier.fillMaxSize().then(if(mode>0 && q==0f) Modifier
+            Box(Modifier.fillMaxSize().then(if(mode>0 || q>0) Modifier
                 .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    drawRect(Brush.verticalGradient(0f to Color.Black,.63f to Color.Black,1f to Color.Black.copy(1f-mode*f)),blendMode=BlendMode.DstIn)
+                    drawRect(Brush.verticalGradient(0f to Color.Black,.63f to Color.Black,1f to Color.Black.copy((1f-mode*f)*(1f-q))),blendMode=BlendMode.DstIn)
                 } else Modifier).clip(RoundedCornerShape((10.dp+9.dp*f)*(1-q)*(1-mode*f)))
                 .clickable { if(!expanded) expanded=true else if(up) up=false else {
                     full=!full;prefs.edit().putBoolean("full",full).apply()
@@ -518,12 +582,17 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 if(mode>0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
                 if(q>0) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(Color.Transparent,Color.Transparent,Color.Black.copy(.8f*q),if(q>0) Color.Black.copy(.92f) else Color.Transparent))))
+                    listOf(Color.Transparent,Color.Transparent,Color.Black.copy(.54f*q),Color.Black.copy(.82f*q)))))
             }
         }
 
         if(f>0f) {
-            Box(Modifier.offset(y=controlsY+(1-f)*200.dp).fillMaxWidth().padding(horizontal=22.dp).alpha(f)) {
+            IconButton(onClick={ if(up) up=false else expanded=false },
+                modifier=Modifier.align(Alignment.TopCenter).padding(top=top).alpha(f).then(slide)) {
+                Icon(Icons.Rounded.KeyboardArrowDown,if(up) "Tutup antrean" else "Mini player",
+                    Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(.24f)),tint=Color.White)
+            }
+            Box(Modifier.offset(y=controlsY+(1-f)*200.dp-12.dp*(1-q)).fillMaxWidth().padding(horizontal=22.dp).alpha(f)) {
                 Row(Modifier.fillMaxWidth().padding(end=if(q>.5f) width*.51f else 0.dp),
                     verticalAlignment=Alignment.CenterVertically) {
                     Crossfade(song,Modifier.weight(1f)) { Info(it,Modifier.fillMaxWidth(),q>.5f) }
@@ -533,8 +602,11 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     }
                 }
                 Box(Modifier.offset(y=78.dp-30.dp*q)) { Timeline(p,song,playing,tint) }
-                Row(Modifier.align(Alignment.TopEnd).offset(y=151.dp*(1-q))
-                    .fillMaxWidth(1f-.45f*q).height(80.dp-40.dp*q),
+                val compact=q>=.5f
+                val visibility=kotlin.math.abs(2f*q-1f)
+                Row(Modifier.align(Alignment.TopEnd).offset(y=if(compact) 0.dp else 151.dp-30.dp*q+12.dp*(1-q))
+                    .alpha(visibility)
+                    .fillMaxWidth(if(compact) .55f else 1f-.3f*q).height(if(compact) 40.dp else 80.dp-40.dp*q),
                     horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                     listOf(Icons.Rounded.SkipPrevious,playIcon,Icons.Rounded.SkipNext).forEachIndexed { i,icon ->
                         val end=10.dp
@@ -561,7 +633,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             })
             Column(Modifier.offset(y=height-(bar+(panelH-bar)*q)*f).padding(horizontal=12.dp).fillMaxWidth()
                 .height((bar+(panelH-bar)*q)-bottom-5.dp)
-                .clip(RoundedCornerShape(23.dp)).background(dark.copy(.88f))
+                .clip(RoundedCornerShape(23.dp)).background(queuePaint)
                 .border(1.dp,tint.copy(.16f),RoundedCornerShape(23.dp))
                 .padding(horizontal=16.dp)) {
                 Column(Modifier.fillMaxWidth().then(dragQueue).clickable { up=!up }) {
@@ -580,7 +652,8 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     }
                 }
                 if(q>0f) LazyColumn(Modifier.padding(top=14.dp)) {
-                    itemsIndexed(queue.drop(index+1)) { j,s ->
+                    items((queue.size-index-1).coerceAtLeast(0)) { j ->
+                        val s=queue[index+1+j]
                         Row(Modifier.fillMaxWidth().clickable { select(index+1+j) }.padding(vertical=5.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             Art(s,Modifier.size(47.dp).clip(RoundedCornerShape(8.dp)))
