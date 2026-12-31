@@ -1,7 +1,7 @@
 name: Publish Muse 0.3.13
 on:
   push:
-    branches: [main, home-editorial-b-0313]
+    branches: [main]
     paths: ['.github/workflows/publish-0.3.13.yml']
   workflow_dispatch:
 permissions:
