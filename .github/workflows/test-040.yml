@@ -1,0 +1,139 @@
+name: Check signed Muse 0.4.0
+on:
+  push:
+    branches: [test/muse-040-final]
+    paths: ['.github/workflows/test-040.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/test/muse-040-final'
+    strategy:
+      fail-fast: false
+      matrix:
+        gesture: [stepped, swipe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: Muse-unsigned
+          run-id: 52968419332
+          github-token: ${{ github.token }}
+          path: build-input
+      - name: Verify offline signature and publish identical bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.0.apk
+          echo 'a42187eef71ccabe0667497b060eec89922ff8faf0281c98311626b35cdb1199  build-input/unsigned.apk' | sha256sum -c -
+          git diff --exit-code d143a4554f08697c76224700ca817ba897589c96 HEAD -- app settings.gradle
+          python3 ci/assemble_signed.py build-input/unsigned.apk ci/v0.4.0.signature.json "$apk"
+          echo "a01b52d4c3fa35f93faeb0dd74652128c8a70c2b3df336c8c467fa033bb08b4b  $apk" | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > verification
+          cat verification
+          grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb' verification
+          "$sdk/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='24' versionName='0.4.0'" metadata
+          if grep -q 'application-debuggable' metadata; then exit 1; fi
+      - run: |
+          sudo chmod 666 /dev/kvm
+          python3 - <<'PY'
+          import wave
+          with wave.open('silent.wav','w') as w:
+              w.setparams((1,2,44100,0,'NONE','NONE'))
+              w.writeframes(bytes(44100*2*150))
+          PY
+          cat > smoke.py <<'PY'
+          import subprocess as sp, time, re, xml.etree.ElementTree as ET
+          def shell(s):
+              return sp.check_output(['adb','shell',s],text=True)
+          def button():
+              shell('uiautomator dump /sdcard/view.xml')
+              tree=ET.fromstring(shell('cat /sdcard/view.xml'))
+              for node in tree.iter('node'):
+                  if node.get('content-desc')=='Play / Pause':
+                      l,t,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+                      return (l+r)//2,(t+b)//2
+              print([node.get('content-desc') for node in tree.iter('node')])
+              raise AssertionError('Missing mini control')
+          def check(expected):
+              time.sleep(1.2)
+              info=shell('dumpsys media_session')
+              lines=[l for l in info.splitlines() if 'PlaybackState {' in l]
+              print(lines,flush=True)
+              assert any(re.search('state=(?:'+expected+')',l) for l in lines)
+          sp.check_call(['adb','install','-g','Muse-v0.4.0.apk'])
+          shell('wm size 720x1560; wm density 320')
+          sp.check_call(['adb','push','silent.wav','/sdcard/Music/silent.wav'])
+          shell('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/silent.wav')
+          time.sleep(5)
+          shell('am start -W -n com.yohandeku.muse/.Main')
+          time.sleep(6)
+          x,y=button()
+          print('mini',x,y,flush=True)
+          def taps(n):
+              a=time.monotonic()
+              shell('; '.join([f'input tap {x} {y}']*n))
+              print('taps',n,'elapsed',time.monotonic()-a,flush=True)
+          taps(1)
+          check('PLAYING|3')
+          taps(10)
+          check('PLAYING|3')
+          taps(9)
+          check('PAUSED|2')
+          taps(11)
+          check('PLAYING|3')
+          def drag(x,a,b):
+              if '${{ matrix.gesture }}'=='swipe':
+                  shell(f'input swipe {x} {a} {x} {b} 420')
+                  return
+              path=[f'input motionevent DOWN {x} {a}']
+              path.extend(f'input motionevent MOVE {x} {a+(b-a)*i//16}' for i in range(1,17))
+              path.append(f'input motionevent UP {x} {b}')
+              shell('; '.join(path))
+          drag(360,y,312)
+          time.sleep(1.5)
+          check('PLAYING|3')
+          def label(value):
+              shell('uiautomator dump /sdcard/muse.xml')
+              root=ET.fromstring(shell('cat /sdcard/muse.xml'))
+              print([(n.get("text"),n.get("content-desc"),n.get("bounds")) for n in root.iter("node") if n.get("text") or n.get("content-desc")],flush=True)
+              sp.run("adb exec-out screencap -p > screenshot"+str(len(value))+".png",shell=True)
+              for node in root.iter('node'):
+                  if value in node.get('text',''):
+                      print('Queue matched',node.get('text'),flush=True)
+                      l,t,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+                      return (t+b)//2
+              raise AssertionError(value+' was not visible')
+          header=label('Up Next')
+          drag(360,header,520)
+          time.sleep(1.5)
+          label(' lagu')
+          check('PLAYING|3')
+          shell('input keyevent 4')
+          time.sleep(1.5)
+          drag(360,390,1466)
+          time.sleep(1.5)
+          assert button()==(x,y)
+          check('PLAYING|3')
+          assert 'FATAL EXCEPTION' not in shell('logcat -d -b crash')
+          PY
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          disable-animations: false
+          arch: x86_64
+          script: python3 smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: signed-screens-${{ matrix.gesture }}
+          path: 'screenshot*.png'
