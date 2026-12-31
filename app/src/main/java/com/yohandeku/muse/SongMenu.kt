@@ -29,13 +29,13 @@ private fun groupShape(first:Boolean,last:Boolean,outer:Int=20):RoundedCornerSha
 
 @Composable internal fun TrackRow(track:Song,first:Boolean,last:Boolean,active:Boolean,liked:Boolean,
     play:()->Unit,options:()->Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=1.25.dp)
+    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).background(Color(0xff0c0c0e)).padding(vertical=1.5.dp)
         .clip(groupShape(first,last)).background(card).clickable(onClick=play)
         .padding(start=10.dp,end=3.dp).heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically) {
         Box {
             Art(track,Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
             if(active) Box(Modifier.size(44.dp).background(Color.Black.copy(.44f),RoundedCornerShape(8.dp)),Alignment.Center) {
-                Icon(Icons.Rounded.GraphicEq,"Sedang diputar",Modifier.size(22.dp))
+                Icon(Icons.Rounded.GraphicEq,"Now playing",Modifier.size(22.dp))
             }
         }
         Column(Modifier.weight(1f).padding(horizontal=11.dp,vertical=6.dp)) {
@@ -44,9 +44,9 @@ private fun groupShape(first:Boolean,last:Boolean,outer:Int=20):RoundedCornerSha
             Text(track.artist,fontSize=12.sp,lineHeight=16.sp,letterSpacing=0.sp,color=muted,
                 maxLines=1,overflow=TextOverflow.Ellipsis)
         }
-        if(liked) Icon(Icons.Rounded.Star,"Favorit",Modifier.padding(end=5.dp).size(13.dp),tint=muted)
+        if(liked) Icon(Icons.Rounded.Star,"Favorite",Modifier.padding(end=5.dp).size(13.dp),tint=muted)
         if(track.duration>0) Text(time(track.duration),color=muted,fontSize=12.sp)
-        IconButton(onClick=options) { Icon(Icons.Rounded.MoreHoriz,"Menu "+track.title,tint=muted) }
+        IconButton(onClick=options) { Icon(Icons.Rounded.MoreHoriz,"Options for "+track.title,tint=muted) }
     }
 }
 
@@ -97,10 +97,10 @@ internal fun filterTracks(songs:List<Song>,filter:SongFilter?,lists:SharedPrefer
         if(track==null) browse(SongFilter(title,"playlist")) else {
             val ids=JSONArray(lists.getString(title,"[]"))
             val key=track.uri.toString()
-            if((0 until ids.length()).any { ids.optString(it)==key }) message("Lagu sudah ada di playlist")
+            if((0 until ids.length()).any { ids.optString(it)==key }) message("Already in playlist")
             else {
                 lists.edit().putString(title,ids.put(key).toString()).apply()
-                message("Ditambahkan ke "+title)
+                message("Added to "+title)
                 browse(SongFilter(title,"added"))
             }
         }
@@ -121,7 +121,7 @@ internal fun filterTracks(songs:List<Song>,filter:SongFilter?,lists:SharedPrefer
                 }
                 if(panel=="main") IconButton(onClick={panel="lists"}) { Icon(Icons.Rounded.Add,"Add to Playlist") }
                 IconButton(onClick=star) { Icon(if(liked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                    if(liked) "Hapus dari favorit" else "Tambah ke favorit") }
+                    if(liked) "Remove from Favorites" else "Add to Favorites") }
             }
             if(panel=="main" && track!=null) {
                 Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
@@ -142,26 +142,26 @@ internal fun filterTracks(songs:List<Song>,filter:SongFilter?,lists:SharedPrefer
                         putExtra(Intent.EXTRA_STREAM,track.uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    try { context.startActivity(Intent.createChooser(intent,"Bagikan")) }
-                    catch(_:ActivityNotFoundException) { message("Tidak ada aplikasi berbagi") }
+                    try { context.startActivity(Intent.createChooser(intent,"Share")) }
+                    catch(_:ActivityNotFoundException) { message("No sharing app available") }
                     dismiss()
                 }
                 MenuRow(Icons.Rounded.MoreHoriz,"More",last=true) { panel="more" }
             } else {
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    IconButton(onClick={if(track==null) dismiss() else panel="main"}) { Icon(Icons.Rounded.ArrowBack,"Kembali") }
-                    Text(if(panel=="more") "Detail lagu" else "Playlist",fontWeight=FontWeight.Bold,fontSize=20.sp)
+                    IconButton(onClick={if(track==null) dismiss() else panel="main"}) { Icon(Icons.Rounded.ArrowBack,"Back") }
+                    Text(if(panel=="more") "Song Details" else "Playlists",fontWeight=FontWeight.Bold,fontSize=20.sp)
                 }
                 if(panel=="more" && track!=null) {
                     Text(track.title+"\n"+track.artist+" · "+track.album+"\n"+time(track.duration),
                         Modifier.padding(12.dp),color=muted)
-                    MenuRow(Icons.Rounded.Movie,"Pilih video artwork",true,true) { artwork();dismiss() }
+                    MenuRow(Icons.Rounded.Movie,"Choose artwork video",true,true) { artwork();dismiss() }
                 } else {
                     val names=remember { lists.all.keys.sorted() }
                     if(track!=null) {
-                        OutlinedTextField(name,{name=it.take(60)},Modifier.fillMaxWidth(),singleLine=true,label={Text("Nama playlist")})
-                        TextButton(enabled=name.isNotBlank(),onClick={choose(name.trim())}) { Text("Simpan ke playlist") }
-                    } else if(names.isEmpty()) Text("Tambahkan lagu lewat menu tiga titik untuk membuat playlist.",Modifier.padding(12.dp))
+                        OutlinedTextField(name,{name=it.take(60)},Modifier.fillMaxWidth(),singleLine=true,label={Text("Playlist name")})
+                        TextButton(enabled=name.isNotBlank(),onClick={choose(name.trim())}) { Text("Save to Playlist") }
+                    } else if(names.isEmpty()) Text("Use the three-dot menu on a song to create a playlist.",Modifier.padding(12.dp))
                     names.forEachIndexed { i,title ->
                         MenuRow(Icons.Rounded.QueueMusic,title,i==0,i==names.lastIndex) { choose(title) }
                     }
