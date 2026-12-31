@@ -26,14 +26,14 @@ class PlayerBenchmark {
         val y=device.findObject(By.desc("Play / Pause")).visibleCenter.y
         device.swipe(x,y,x,h/5,32)
         Thread.sleep(600)
-        check(device.hasObject(By.text("Up Next")))
-        device.swipe(x,h*88/100,x,h/3,32)
+        val header=checkNotNull(device.wait(Until.findObject(By.text("Up Next")),3000))
+        device.swipe(x,header.visibleCenter.y,x,h/3,32)
         Thread.sleep(600)
-        check(device.hasObject(By.textEndsWith(" lagu")))
+        check(device.wait(Until.hasObject(By.textEndsWith(" lagu")),3000)) { "Queue did not expand" }
         device.pressBack()
         Thread.sleep(600)
         device.swipe(x,h/4,x,h*94/100,32)
         Thread.sleep(600)
-        check(device.hasObject(By.desc("Play / Pause")))
+        check(device.wait(Until.hasObject(By.desc("Play / Pause")),3000)) { "Player did not minimize" }
     }
 }
