@@ -40,9 +40,13 @@ internal fun OnlineArt(song: Song, playing: Boolean) {
             repeatMode=Player.REPEAT_MODE_ONE
         }
     }
+    var ratio by remember { mutableFloatStateOf(0f) }
     var ready by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         player.addListener(object:Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if(videoSize.height>0) ratio=videoSize.width*videoSize.pixelWidthHeightRatio/videoSize.height
+            }
             override fun onRenderedFirstFrame() { ready=true }
             override fun onPlayerError(error:PlaybackException) {
                 ready=false
@@ -56,12 +60,21 @@ internal fun OnlineArt(song: Song, playing: Boolean) {
         onDispose { player.release() }
     }
     SideEffect { player.playWhenReady=playing }
+    fun crop(view:TextureView, aspect:Float) {
+        if(view.width<=0 || view.height<=0 || aspect<=0f) return
+        val scale=aspect*view.height/view.width
+        view.setTransform(android.graphics.Matrix().apply {
+            setScale(maxOf(1f,scale),maxOf(1f,1f/scale),view.width/2f,view.height/2f)
+        })
+    }
     AndroidView(factory={ ctx ->
         TextureView(ctx).apply {
+            addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> crop(this,ratio) }
             alpha=0f
             player.setVideoTextureView(this)
         }
     },modifier=Modifier.fillMaxSize(),update={ view ->
+        crop(view,ratio)
         if(ready && view.alpha==0f) view.animate().alpha(1f).setDuration(240).start()
         if(!ready) { view.animate().cancel();view.alpha=0f }
     })
