@@ -12,6 +12,9 @@ import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -202,6 +205,25 @@ private fun blurred(source:Bitmap):Bitmap {
             0f to Color.Black.copy(.53f),.31f to Color.Black.copy(.08f),
             .56f to Color.Black.copy(.53f),1f to Color.Black.copy(.87f))))
     }
+}
+
+@Composable
+private fun Modifier.playbackBounce(source: MutableInteractionSource): Modifier {
+    val scale = remember { Animatable(1f, visibilityThreshold = .001f) }
+    LaunchedEffect(source) {
+        source.interactions.collectLatest { event ->
+            when (event) {
+                is PressInteraction.Press -> scale.animateTo(.945f, tween(75, easing = FastOutSlowInEasing))
+                is PressInteraction.Release -> {
+                    // Even a tap shorter than a frame gets a small compression.
+                    if (scale.value > .965f) scale.animateTo(.965f, tween(45))
+                    scale.animateTo(1f, spring(dampingRatio = .54f, stiffness = 520f), initialVelocity = 0f)
+                }
+                else -> scale.animateTo(1f, spring(dampingRatio = 1f, stiffness = 600f))
+            }
+        }
+    }
+    return graphicsLayer { scaleX = scale.value; scaleY = scale.value }
 }
 
 @Composable fun Action(icon:ImageVector,label:String,click:()->Unit) {
@@ -536,11 +558,19 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             .alpha(1-f).clip(RoundedCornerShape(22.dp)).background(Brush.horizontalGradient(listOf(dark,lerp(dark,tint,.13f)))).border(1.dp,tint.copy(.22f),RoundedCornerShape(22.dp)).then(slide)
             .clickable { expanded=true }.padding(start=70.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Info(song,Modifier.weight(1f),true)
-            Action(Icons.Rounded.SkipPrevious,"Previous") { move(-1) }
-            FilledIconButton(::toggle,colors=IconButtonDefaults.filledIconButtonColors(containerColor=tint)) {
+            val previousPress = remember { MutableInteractionSource() }
+            val playPress = remember { MutableInteractionSource() }
+            val nextPress = remember { MutableInteractionSource() }
+            IconButton({ move(-1) }, Modifier.playbackBounce(previousPress), interactionSource = previousPress) {
+                Icon(Icons.Rounded.SkipPrevious,"Previous")
+            }
+            FilledIconButton(::toggle, Modifier.playbackBounce(playPress), interactionSource = playPress,
+                colors=IconButtonDefaults.filledIconButtonColors(containerColor=tint)) {
                 Icon(playIcon,"Play / Pause",tint=dark)
             }
-            Action(Icons.Rounded.SkipNext,"Next") { move(1) }
+            IconButton({ move(1) }, Modifier.playbackBounce(nextPress), interactionSource = nextPress) {
+                Icon(Icons.Rounded.SkipNext,"Next")
+            }
         }
         if(f>0f) Box(Modifier.fillMaxSize().alpha(f).background(Color.Black).then(slide)) {
             val current=pager.currentPage.coerceIn(queue.indices)
@@ -617,9 +647,10 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                             2 -> RoundedCornerShape(end,edge,edge,end)
                             else -> CircleShape
                         }
-                        Box(Modifier.weight(if(i==1) 2.3f else 1f).fillMaxHeight().clip(shape)
+                        val press = remember { MutableInteractionSource() }
+                        Box(Modifier.weight(if(i==1) 2.3f else 1f).fillMaxHeight().playbackBounce(press).clip(shape)
                             .background(if(i==1) tint else Color.White.copy(.15f))
-                            .clickable { if(i==1) toggle() else move(i-1) },Alignment.Center) {
+                            .clickable(interactionSource = press, indication = LocalIndication.current) { if(i==1) toggle() else move(i-1) },Alignment.Center) {
                             Icon(icon,listOf("Previous","Play / Pause","Next")[i],
                                 Modifier.size(if(i==1) 33.dp else 26.dp),tint=if(i==1) dark else tint)
                         }
