@@ -1,0 +1,126 @@
+name: Publish signed Muse 0.4.1
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.4.1.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: Muse-unsigned
+          run-id: 53001446825
+          github-token: ${{ github.token }}
+          path: build-input
+      - name: Verify offline signature and publish identical bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.1.apk
+          echo 'fcec6e8796f77776592898f5b7f0f3f8559d8ebb664196ef6357920e56381f16  build-input/unsigned.apk' | sha256sum -c -
+          git diff --exit-code 1528067dbab81dad297a87dcb77ea21955a82d79 HEAD -- app settings.gradle
+          python3 ci/assemble_signed.py build-input/unsigned.apk ci/v0.4.1.signature.json "$apk"
+          echo "f00a28eef1e58afd4a6a3f4a166f115e0ec02418b3cdc968497b54f37a9eb6b8  $apk" | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > verification
+          cat verification
+          grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb' verification
+          "$sdk/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='25' versionName='0.4.1'" metadata
+          if grep -q 'application-debuggable' metadata; then exit 1; fi
+          gh release download v0.4.0 -p Muse-v0.4.0.apk
+          echo 'a01b52d4c3fa35f93faeb0dd74652128c8a70c2b3df336c8c467fa033bb08b4b  Muse-v0.4.0.apk' | sha256sum -c -
+      - name: Prepare upgrade test
+        run: |
+          sudo chmod 666 /dev/kvm
+          cat > test.py <<'PY'
+          import subprocess as sp, time, re, xml.etree.ElementTree as ET, wave
+          def shell(s): return sp.check_output(['adb','shell',s],text=True)
+          shell('wm size 720x1560; wm density 320')
+          sp.check_call(['adb','install','-g','Muse-v0.4.0.apk'])
+          with wave.open('test.wav','w') as w:
+              w.setparams((1,2,16000,0,'NONE','NONE'))
+              w.writeframes(bytes(16000*2*90))
+          for i in range(1):
+              path=f'/sdcard/Music/Song{i:02}.wav'
+              sp.check_call(['adb','push','test.wav',path])
+              shell('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://'+path)
+          time.sleep(5)
+          shell('am start -W -n com.yohandeku.muse/.Main')
+          time.sleep(6)
+          def snap(name):
+              with open(name+'.png','wb') as f:sp.check_call(['adb','exec-out','screencap','-p'],stdout=f)
+          def tap(label):
+              time.sleep(1)
+              shell('uiautomator dump /sdcard/ui.xml')
+              root=ET.fromstring(shell('cat /sdcard/ui.xml'))
+              for n in root.iter('node'):
+                  if label in (n.get('text'),n.get('content-desc')):
+                      l,t,r,b=map(int,re.findall(r'\d+',n.get('bounds')))
+                      shell(f'input tap {(l+r)//2} {(t+b)//2}')
+                      return
+              print([(n.get('text'),n.get('content-desc')) for n in root.iter('node')])
+              raise Exception(label)
+          tap('Tambah ke favorit')
+          time.sleep(2)
+          shell('am force-stop com.yohandeku.muse')
+          sp.check_call(['adb','install','-r','Muse-v0.4.1.apk'])
+          shell('am start -W -n com.yohandeku.muse/.Main')
+          time.sleep(6)
+          shell('uiautomator dump /sdcard/ui.xml')
+          assert 'Remove from Favorites' in shell('cat /sdcard/ui.xml'), 'Favorite not retained'
+          print('Upgrade retained favorite')
+          tap('Play / Pause')
+          tap('Songs')
+          time.sleep(2)
+          snap('songs')
+          tap('Options for Song00')
+          time.sleep(2)
+          snap('menu')
+          tap('Play Next')
+          time.sleep(1)
+          assert 'PLAYING' in shell('dumpsys media_session')
+          tap('Options for Song00')
+          tap('Remove from Favorites')
+          tap('Play Later')
+          tap('Options for Song00')
+          tap('Add to Playlist')
+          tap('Playlist name')
+          shell('input text Mix')
+          shell('input keyevent 4')
+          tap('Save to Playlist')
+          tap('Playlists')
+          tap('Mix')
+          time.sleep(1)
+          snap('playlist')
+          tap('Options for Song00')
+          tap('Go to Album')
+          time.sleep(1)
+          assert 'FATAL EXCEPTION' not in shell('logcat -d -b crash')
+          PY
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: python3 test.py
+      - name: Publish after upgrade and playback checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.1.apk
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create v0.4.1 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --title 'Muse v0.4.1' --notes 'Grouped Songs list with per-track actions, local playlists, local radio and English interface. Optimized release build signed with the v0.4.0 certificate. Android 10+.'
+          gh release download v0.4.1 -p "$apk" -D verify
+          cmp "$apk" "verify/$apk"
