@@ -394,6 +394,17 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     val id = song.uri.toString()
     val favorite = remember(id,revision) { prefs.getBoolean(id,false) }
     val video = remember(id,revision) { prefs.getString("clip$id",null) }
+    var online by remember { mutableStateOf(prefs.getBoolean("onlineArt",false)) }
+    var consent by remember { mutableStateOf(false) }
+    if(consent) AlertDialog(onDismissRequest={consent=false},
+        title={Text("Artwork animasi online")},
+        text={Text("Saat Immersive dibuka, Muse mencari video lewat artwork.m8tec.top dan katalog Apple menggunakan artis, album dan judul. Video memakai data internet. File audio tetap di perangkat.")},
+        confirmButton={TextButton({
+            online=true
+            prefs.edit().putBoolean("onlineArt",true).apply()
+            consent=false
+        }) { Text("Aktifkan") }},
+        dismissButton={TextButton({consent=false}) { Text("Batal") }})
     var target by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val pick = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if(uri!=null) runCatching {
@@ -533,6 +544,13 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 Box {
                     Action(Icons.Rounded.Settings,"Settings") { menu=true }
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                        DropdownMenuItem(text={ Text("Artwork animasi · "+if(online) "On" else "Off") },onClick={
+                            menu=false
+                            if(online) {
+                                online=false
+                                prefs.edit().putBoolean("onlineArt",false).apply()
+                            } else consent=true
+                        })
                         DropdownMenuItem(text={ Text("Pindai ulang") },onClick={menu=false;scan()})
                         DropdownMenuItem(text={ Text(if(full) "Ambient" else "Immersive") },onClick={
                             full=!full
@@ -687,6 +705,8 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 Art(s,Modifier.fillMaxSize(),true)
                 if(s==song && video!=null && f==1f) key(video) {
                     MotionCover(video,playing)
+                } else if(s==song && video==null && full && expanded && online && !up && f==1f) {
+                    key(id) { OnlineArt(song,playing) }
                 }
                 if(mode>0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
