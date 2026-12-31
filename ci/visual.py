@@ -26,3 +26,14 @@ assert delta(a,b,center)<2,'Cover should stay still'
 assert delta(b,c,edge)>10,'Cover did not expand'
 assert delta(b,c,center)>5,'Cover crop unchanged'
 assert delta(a,d,center)<2,'Square cover did not return'
+
+def track(im):
+    rows=[]
+    for x in range(60,310):
+        ys=[y for y in range(1045,1080) if min(im.getpixel((x,y)))>156]
+        if ys: rows.append(sum(ys)/len(ys))
+    assert len(rows)>225, 'Seek test did not reach the middle'
+    print('Track vertical range',max(rows)-min(rows))
+    return max(rows)-min(rows)
+assert track(a)>8, 'Active track is flat'
+assert track(frame('paused'))<2, 'Paused track is wavy'

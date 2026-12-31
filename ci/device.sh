@@ -14,6 +14,8 @@ snap() { adb exec-out screencap -p > captures/$1.png; }
 snap home
 adb shell input tap 160 490
 sleep 6
+adb shell input tap 385 1062
+sleep 2
 snap ambient
 sleep 4
 snap drift
@@ -23,6 +25,9 @@ snap immersive
 adb shell input tap 360 455
 sleep 4
 snap restored
+adb shell input tap 360 1248
+sleep 2
+snap paused
 adb shell input swipe 360 450 360 1340 430
 sleep 3
 snap recent

@@ -204,13 +204,18 @@ private fun blurred(source:Bitmap):Bitmap {
 }
 fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
 
-@Composable fun Timeline(p:Player,song:Song) {
+@Composable fun Timeline(p:Player,song:Song,playing:Boolean,tint:Color) {
+    var dragging by remember(song) { mutableStateOf(false) }
+    val amplitude=animateFloatAsState(if(playing && !dragging) 1f else 0f,tween(310),label="Squiggle")
+    val phase=rememberInfiniteTransition(label="Progress").animateFloat(
+        0f,6.283185f,infiniteRepeatable(tween(1350,easing=LinearEasing)),label="Wave")
+    val wave=remember { Path() }
     var position by remember(song) { mutableLongStateOf(0) }
     var length by remember(song) { mutableLongStateOf(1) }
     LaunchedEffect(song) {
         while(true) {
             length=p.duration.coerceAtLeast(1)
-            position=p.currentPosition
+            if(!dragging) position=p.currentPosition
             delay(250)
         }
     }
@@ -223,16 +228,37 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     fun seek(x:Float) {
                         position=(length*(x/size.width).coerceIn(0f,1f)).toLong()
                     }
-                    seek(first.position.x)
-                    drag(first.id) { seek(it.position.x);it.consume() }
-                    p.seekTo(position)
+                    dragging=true
+                    try {
+                        seek(first.position.x)
+                        drag(first.id) { seek(it.position.x);it.consume() }
+                        p.seekTo(position)
+                    } finally { dragging=false }
                 }
             }) {
                 val x=3.dp.toPx()+fraction*(size.width-6.dp.toPx())
                 val a=androidx.compose.ui.geometry.Offset(0f,center.y)
-                drawLine(Color.White.copy(.25f),a,a.copy(x=size.width),3.dp.toPx(),StrokeCap.Round)
-                drawLine(Color.White,a,a.copy(x=x),3.dp.toPx())
-                drawLine(Color.White,a.copy(x=x,y=3f),a.copy(x=x,y=size.height-3f),3.dp.toPx(),StrokeCap.Round)
+                val gap=7.dp.toPx()
+                val end=x-gap
+                val stroke=3.dp.toPx()
+                if(x+gap<size.width) drawLine(tint.copy(.38f),a.copy(x=x+gap),
+                    a.copy(x=size.width),stroke,StrokeCap.Round)
+                if(end>0f) {
+                    val period=24.dp.toPx()
+                    val height=3.4f.dp.toPx()*amplitude.value
+                    val shift=if(height>0f) phase.value else 0f
+                    wave.reset()
+                    wave.moveTo(0f,center.y)
+                    var u=0f
+                    while(u<end) {
+                        u=minOf(end,u+1.dp.toPx())
+                        val taper=(minOf(u,end-u)/gap).coerceIn(0f,1f)
+                        wave.lineTo(u,center.y+height*taper*kotlin.math.sin(6.283185f*u/period-shift))
+                    }
+                    drawPath(wave,tint,style=androidx.compose.ui.graphics.drawscope.Stroke(
+                        width=stroke,cap=StrokeCap.Round,join=StrokeJoin.Round))
+                }
+                drawLine(Color.White,a.copy(x=x,y=7.dp.toPx()),a.copy(x=x,y=size.height-7.dp.toPx()),3.dp.toPx(),StrokeCap.Round)
             }
         }
         Row(Modifier.fillMaxWidth(),Arrangement.SpaceBetween) {
@@ -506,7 +532,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                         Action(Icons.Rounded.MoreHoriz,"Options") { options=true }
                     }
                 }
-                Box(Modifier.offset(y=78.dp-30.dp*q)) { Timeline(p,song) }
+                Box(Modifier.offset(y=78.dp-30.dp*q)) { Timeline(p,song,playing,tint) }
                 Row(Modifier.align(Alignment.TopEnd).offset(y=151.dp*(1-q))
                     .fillMaxWidth(1f-.45f*q).height(80.dp-40.dp*q),
                     horizontalArrangement=Arrangement.spacedBy(7.dp)) {
