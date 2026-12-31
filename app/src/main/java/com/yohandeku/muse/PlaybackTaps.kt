@@ -15,7 +15,8 @@ internal fun playbackAction(state:Int, requested:Boolean, target:Boolean) = when
     else -> PlaybackAction.PLAY
 }
 
-// Send the leading command immediately, then wait for a quiet interval.
+// The first tap is immediate. Further taps share a fixed deadline so a
+// continuous burst cannot postpone playback indefinitely.
 internal class PlaybackTaps {
     private var nextAllowed=0L
     var pending=false
@@ -23,14 +24,13 @@ internal class PlaybackTaps {
     var target=false
         private set
     fun tap(now:Long,requested:Boolean):Long {
-        val burst=pending || now<nextAllowed
-        target=if(pending) !target else !requested
+        target=if(pending || now<nextAllowed) !target else !requested
         pending=true
-        return if(burst) 125L else 0L
+        return (nextAllowed-now).coerceAtLeast(0L)
     }
     fun consume(now:Long):Boolean {
         pending=false
-        nextAllowed=now+125L
+        nextAllowed=now+80L
         return target
     }
     fun reset() {
@@ -38,6 +38,9 @@ internal class PlaybackTaps {
         nextAllowed=0L
     }
 }
+
+internal fun panelVelocity(speedDp:Float,travelDp:Float):Float =
+    (-speedDp/travelDp.coerceAtLeast(1f)).coerceIn(-5f,5f)
 
 internal fun settleOpen(position:Float,speedDp:Float):Boolean =
     if(kotlin.math.abs(speedDp)>320f) speedDp<0f else position>=.5f
