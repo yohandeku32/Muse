@@ -287,7 +287,6 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     .padding(horizontal=7.dp,vertical=2.dp),
                 verticalAlignment=Alignment.CenterVertically
             ) {
-                Canvas(Modifier.size(16.dp,12.dp)) {
                 Canvas(Modifier.size(15.dp,10.dp)) {
                     val stroke=androidx.compose.ui.graphics.drawscope.Stroke(.85.dp.toPx(),cap=StrokeCap.Round)
                     repeat(3) { i ->
@@ -300,6 +299,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                         }
                         drawPath(curve,tint,style=stroke)
                     }
+                }
                 Spacer(Modifier.width(5.dp))
                 Text(label,color=tint,fontWeight=FontWeight.Medium,fontSize=11.sp,lineHeight=15.sp,maxLines=1)
             }
