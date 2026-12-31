@@ -1,0 +1,44 @@
+name: Check Home APK
+on:
+  push:
+    branches: [fix/home-reference]
+  pull_request:
+    paths: ['app/src/main/java/com/yohandeku/muse/Main.kt']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle clean assembleDebug testDebugUnitTest
+      - name: Compare release and candidate bytecode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.3.3 -p Muse-v0.3.3.apk
+          cp app/build/outputs/apk/debug/app-debug.apk Muse-Home.apk
+          python3 - <<'PY'
+          import zipfile
+          for apk in ['Muse-v0.3.3.apk','Muse-Home.apk']:
+              with zipfile.ZipFile(apk) as z:
+                  dex=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex'))
+              labels=['Terakhir diputar','Koleksi','Recently Added','ON REPEAT','Play / Pause']
+              found=[s for s in labels if s.encode() in dex]
+              print('HOME_CHECK',apk,found,flush=True)
+              if apk=='Muse-Home.apk':
+                  assert all(s in found for s in labels[2:]) and not set(labels[:2]).intersection(found)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Muse-Home
+          path: Muse-Home.apk
