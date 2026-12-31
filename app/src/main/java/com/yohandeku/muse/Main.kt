@@ -140,7 +140,7 @@ private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
                 catch (_:SecurityException) { null }
                 catch (e:CancellationException) { throw e }
                 catch (_:RuntimeException) { null }
-            bitmap?.also { cache.put(key,it) }
+            bitmap?.also { it.prepareToDraw(); cache.put(key,it) }
         }
     } finally { lock.unlock() }
 }
@@ -378,44 +378,99 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     }
 }
 
+private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext(Dispatchers.IO) {
+    try {
+        val source=android.graphics.ImageDecoder.createSource(context.contentResolver,uri)
+        android.graphics.ImageDecoder.decodeBitmap(source) { decoder,info,_ ->
+            val edge=maxOf(info.size.width,info.size.height)
+            decoder.setTargetSampleSize((edge/256).coerceAtLeast(1))
+            decoder.allocator=android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    } catch(e:CancellationException) { throw e }
+      catch(_:Exception) { null }
+}
+
 @Composable private fun HomeProfile(prefs:android.content.SharedPreferences) {
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val file=remember { java.io.File(context.filesDir,"avatar.jpg") }
     var name by remember { mutableStateOf(prefs.getString("homeName","").orEmpty()) }
-    var edit by remember { mutableStateOf(false) }
+    var edit by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var photo by remember { mutableStateOf<Bitmap?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(file) {
+        val cached=withContext(Dispatchers.IO) { if(file.exists()) android.graphics.BitmapFactory.decodeFile(file.path) else null }
+        if(!busy && photo==null) photo=cached
+    }
+    val picker=rememberLauncherForActivityResult(GetContent()) { uri ->
+        if(uri!=null) scope.launch {
+            busy=true
+            val image=profilePhoto(context,uri)
+            val saved=image!=null && withContext(Dispatchers.IO) {
+                val tmp=java.io.File(context.filesDir,"avatar.tmp")
+                try {
+                    tmp.outputStream().use { image.compress(Bitmap.CompressFormat.JPEG,90,it) } && tmp.renameTo(file)
+                } catch(_:java.io.IOException) { false }
+                finally { tmp.delete() }
+            }
+            if(saved) photo=image
+            failed=!saved
+            busy=false
+        }
+    }
     Row(Modifier.clickable { edit=true },verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.size(42.dp).background(Color(0xff353740),CircleShape),Alignment.Center) {
-            if(name.isBlank()) Icon(Icons.Rounded.Person,"Atur nama")
+        Box(Modifier.size(46.dp).clip(CircleShape).background(Color(0xff353740)),Alignment.Center) {
+            val avatar=photo
+            if(avatar!=null) Image(avatar.asImageBitmap(),"Edit profil",Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+            else if(name.isBlank()) Icon(Icons.Rounded.Person,"Atur profil")
             else Text(name.take(1).uppercase(),fontWeight=FontWeight.Bold)
         }
-        Column(Modifier.padding(start=11.dp)) {
-            Text("Home",fontSize=28.sp,lineHeight=32.sp,fontWeight=FontWeight.Bold)
+        Column(Modifier.padding(start=12.dp)) {
+            Text("Home",fontSize=30.sp,lineHeight=35.sp,fontWeight=FontWeight.Bold)
             Text(if(name.isBlank()) "Halo!" else "Halo, $name",fontSize=14.sp,color=Color.LightGray,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
     if(edit) {
-        var input by remember { mutableStateOf(name) }
-        AlertDialog(onDismissRequest={edit=false},title={Text("Nama panggilan")},
-            text={OutlinedTextField(input,{input=it.take(30)},singleLine=true)},
-            confirmButton={TextButton(onClick={
+        var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(name) }
+        AlertDialog(onDismissRequest={if(!busy) edit=false},title={Text("Profil")},
+            text={Column {
+                OutlinedTextField(input,{input=it.take(30)},label={Text("Nama panggilan")},singleLine=true)
+                TextButton(enabled=!busy,onClick={picker.launch("image/*")}) {
+                    Text(if(busy) "Memuat…" else if(photo==null) "Pilih foto" else "Ganti foto")
+                }
+                if(photo!=null) TextButton(enabled=!busy,onClick={
+                    scope.launch {
+                        busy=true
+                        failed=!withContext(Dispatchers.IO) { file.delete() || !file.exists() }
+                        if(!failed) photo=null
+                        busy=false
+                    }
+                }) { Text("Hapus foto") }
+                if(failed) Text("Foto gagal diperbarui. Coba lagi.")
+                else Text("Perubahan foto langsung tersimpan di perangkat.",fontSize=12.sp)
+            }},
+            confirmButton={TextButton(enabled=!busy,onClick={
                 name=input.trim()
                 prefs.edit().putString("homeName",name).apply()
                 edit=false
-            }) { Text("Simpan") }},
-            dismissButton={TextButton(onClick={edit=false}) { Text("Batal") }})
+            }) { Text("Simpan") }})
     }
 }
 
+
 @Composable private fun HomeHeading(label:String,all:()->Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal=18.dp).padding(top=10.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text(label,Modifier.weight(1f),fontSize=18.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold)
-        Text("Lihat Semua",Modifier.clickable(onClick=all).padding(vertical=15.dp),fontSize=12.sp,color=Color.LightGray)
+    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=16.dp),verticalAlignment=Alignment.CenterVertically) {
+        Text(label,Modifier.weight(1f,fill=false),fontSize=18.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold)
+        IconButton(onClick=all) { Icon(Icons.Rounded.ChevronRight,"Lihat Semua",tint=Color.LightGray) }
     }
 }
 
 @Composable private fun HomeHero(track:Song,hasHistory:Boolean,resume:()->Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal=18.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
         Text(if(hasHistory) "Terakhir Diputar" else "Dari Koleksi",Modifier.padding(vertical=10.dp),
             fontSize=19.sp,fontWeight=FontWeight.SemiBold)
-        Box(Modifier.fillMaxWidth().heightIn(min=152.dp,max=260.dp).aspectRatio(2.12f)
+        Box(Modifier.fillMaxWidth().heightIn(min=152.dp,max=260.dp).aspectRatio(1.94f)
             .clip(RoundedCornerShape(16.dp)).clickable(onClick=resume)) {
             Art(track,Modifier.matchParentSize(),true)
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.88f)))))
@@ -434,33 +489,28 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
 }
 
 @Composable private fun HomeGrid(tracks:List<Song>,play:(Song)->Unit) {
-    val columns=remember(tracks) { tracks.take(20).chunked(2) }
+    val cards=remember(tracks) { tracks.take(20) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cardWidth=((maxWidth-46.dp)/2).coerceIn(150.dp,245.dp)
-        LazyRow(contentPadding=PaddingValues(horizontal=18.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            items(columns) { pair ->
-                Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                    pair.forEach { track ->
-                        Row(Modifier.width(cardWidth).clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xff1e1f24)).border(1.dp,Color.White.copy(.065f),RoundedCornerShape(12.dp))
-                            .clickable { play(track) }.padding(8.dp),verticalAlignment=Alignment.CenterVertically) {
-                            Art(track,Modifier.size(50.dp).clip(RoundedCornerShape(7.dp)))
-                            Column(Modifier.weight(1f).padding(start=8.dp)) {
-                                Text(track.title,fontWeight=FontWeight.SemiBold,fontSize=13.sp,lineHeight=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                Text(track.artist,fontSize=12.sp,lineHeight=16.sp,color=Color.LightGray,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                Row(Modifier.background(Color.White.copy(.065f),RoundedCornerShape(4.dp)).padding(horizontal=4.dp),
-                                    verticalAlignment=Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.PlayArrow,null,Modifier.size(11.dp),tint=Color.LightGray)
-                                    Text(if(track.duration>0) time(track.duration) else "Putar",fontSize=10.sp,lineHeight=15.sp,color=Color.LightGray)
-                                }
-                            }
-                        }
+        val side=(maxWidth*.405f).coerceIn(132.dp,210.dp)
+        LazyRow(contentPadding=PaddingValues(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            items(cards,key={it.uri.toString()}) { track ->
+                Box(Modifier.size(side).clip(RoundedCornerShape(14.dp)).clickable { play(track) }) {
+                    val bitmap=cover(track,420)
+                    if(bitmap!=null) Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+                    else Box(Modifier.fillMaxSize().background(Color(0xff242429)),Alignment.Center) {
+                        Icon(Icons.Rounded.MusicNote,null,tint=Color.Gray)
+                    }
+                    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,
+                        Color.Transparent,Color.Black.copy(.88f)))).padding(11.dp),Arrangement.Bottom) {
+                        Text(track.title,fontWeight=FontWeight.SemiBold,fontSize=14.sp,lineHeight=19.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color.White)
+                        Text(track.artist,fontSize=12.sp,lineHeight=16.sp,color=Color.LightGray,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
                 }
             }
         }
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable fun Muse(p:MediaController,library:List<Song>,window:android.view.Window,scan:()->Unit) {
@@ -688,29 +738,41 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             }
         }
     }
-    val tabs=listOf("Home","Songs","Albums","Artists","Search")
-    val icons=listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
-        Icons.Rounded.Person,Icons.Rounded.Search)
+    val tabs=remember { listOf("Home","Songs","Albums","Artists","Search") }
+    val icons=remember { listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
+        Icons.Rounded.Person,Icons.Rounded.Search) }
     var collection by remember(page) { mutableIntStateOf(0) }
     BackHandler(page==0 && collection!=0 && !expanded && !options) { collection=0 }
-    val shown = remember(page,query,library,revision,collection,recent) {
-        when(page) {
-            0 -> if(collection==1) library else {
-                val artists=recent.map { it.artist }.toSet()
-                library.sortedByDescending {
-                    when {
-                        prefs.getBoolean(it.uri.toString(),false) -> 2
-                        it.artist in artists -> 1
-                        else -> 0
+    val results by produceState<List<Song>>(library,page,query,library,revision,collection,recent) {
+        val tab=page
+        val search=query
+        val section=collection
+        value=withContext(Dispatchers.Default) {
+            when(tab) {
+                0 -> if(section==1) library else {
+                    val artists=recent.mapTo(hashSetOf()) { it.artist }
+                    val favorites=ArrayList<Song>()
+                    val similar=ArrayList<Song>()
+                    val rest=ArrayList<Song>()
+                    library.forEach {
+                        when {
+                            prefs.getBoolean(it.uri.toString(),false) -> favorites.add(it)
+                            it.artist in artists -> similar.add(it)
+                            else -> rest.add(it)
+                        }
                     }
+                    favorites.addAll(similar)
+                    favorites.addAll(rest)
+                    favorites
                 }
+                1 -> library.sortedBy { it.title.lowercase() }
+                2 -> library.sortedBy { it.album }
+                3 -> library.sortedBy { it.artist }
+                else -> library.filter { (it.title+" "+it.artist+" "+it.album).contains(search,true) }
             }
-            1 -> library.sortedBy { it.title.lowercase() }
-            2 -> library.sortedBy { it.album }
-            3 -> library.sortedBy { it.artist }
-            else -> library.filter { (it.title+" "+it.artist+" "+it.album).contains(query,true) }
         }
     }
+    val shown=results
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height=maxHeight
         val width=maxWidth
@@ -719,7 +781,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val bottom=WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
         val f=open.value.coerceIn(0f,1f)
         val q=sheet.value*f
-        val miniY=height-bottom-148.dp
+        val miniY=height-bottom-136.dp
         fun startTrack(i:Int) {
             if(i !in shown.indices) return
             pendingTap?.cancel()
@@ -735,7 +797,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             expanded=true
         }
         if(f<1f) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=top)) {
-            Row(Modifier.padding(horizontal=18.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.padding(horizontal=16.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) {
                 if(page==0) {
                     if(collection==0) Box(Modifier.weight(1f)) { HomeProfile(prefs) }
                     else {
@@ -775,7 +837,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Lagu, album, artis")},singleLine=true,shape=CircleShape)
             key(page,collection) {
-                LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+166.dp)) {
+                LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+152.dp)) {
                     if(page==0 && collection==0) {
                         item {
                             val track=recent.firstOrNull() ?: library.first()
@@ -794,18 +856,19 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                         if(page==0) {
                             val uri=s.uri.toString()
                             val liked=remember(uri,revision) { prefs.getBoolean(uri,false) }
-                            Row(Modifier.fillMaxWidth().clickable { startTrack(i) }.padding(horizontal=18.dp,vertical=7.dp),
+                            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=2.dp)
+                                .clip(RoundedCornerShape(12.dp)).background(Color(0xff19191b))
+                                .clickable { startTrack(i) }.padding(start=8.dp,top=6.dp,bottom=6.dp),
                                 verticalAlignment=Alignment.CenterVertically) {
                                 Art(s,Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)))
                                 Info(s,Modifier.weight(1f).padding(horizontal=10.dp),true)
-                                Icon(if(song==s && playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,null,Modifier.size(16.dp),tint=Color.LightGray)
+                                if(song==s && playing) Icon(Icons.Rounded.GraphicEq,null,Modifier.size(16.dp),tint=Color.LightGray)
                                 if(s.duration>0) Text(time(s.duration),fontSize=13.sp,color=Color.LightGray)
                                 IconButton(onClick={prefs.edit().putBoolean(uri,!liked).apply();revision++}) {
                                     Icon(if(liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                         if(liked) "Hapus dari favorit" else "Tambah ke favorit",Modifier.size(20.dp),tint=if(liked) tint else Color.LightGray)
                                 }
                             }
-                            HorizontalDivider(Modifier.padding(start=74.dp,end=18.dp),color=Color.White.copy(.08f))
                             return@itemsIndexed
                         }
                         val section=when(page) {
@@ -827,8 +890,8 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             }
         }
         val drop=(f/.24f).coerceIn(0f,1f)
-        if(drop<1f) Row(Modifier.align(Alignment.BottomCenter).padding(horizontal=10.dp)
-            .offset(y=(bottom+76.dp)*drop-bottom-8.dp).fillMaxWidth().height(60.dp)
+        if(drop<1f) Row(Modifier.align(Alignment.BottomCenter).width((width*.82f).coerceIn(minOf(width,300.dp),460.dp))
+            .offset(y=-bottom-4.dp).graphicsLayer { translationY=(bottom+76.dp).toPx()*(open.value/.24f).coerceIn(0f,1f) }.height(60.dp)
             .clip(CircleShape).background(Color(0xff212122)).padding(6.dp),
             verticalAlignment=Alignment.CenterVertically) {
             icons.forEachIndexed { i,icon ->
@@ -850,8 +913,11 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         }, Orientation.Vertical,enabled=!up && sheet.value==0f,onDragStopped={ v ->
             expanded=open.release(v/density)
         })
-        if(f<1f) Row(Modifier.offset(10.dp,miniY-76.dp*f).width(width-20.dp).height(72.dp)
-            .alpha((1f-f*2f).coerceAtLeast(0f)).clip(CircleShape)
+        if(f<1f) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
+            .graphicsLayer {
+                translationY=-76.dp.toPx()*open.value
+                alpha=(1f-open.value*2f).coerceIn(0f,1f)
+            }.clip(CircleShape)
             .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark))).then(slide)
             .clickable { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end=10.dp)) {
@@ -864,8 +930,13 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     } while(playing)
                 }
                 Spacer(Modifier.height(5.dp))
-                Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(tint.copy(.23f))) {
-                    Box(Modifier.fillMaxWidth(progress.value).fillMaxHeight().background(tint))
+                Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                    val radius=size.height/2
+                    val end=radius+(size.width-size.height).coerceAtLeast(0f)*progress.value
+                    val start=androidx.compose.ui.geometry.Offset(radius,radius)
+                    drawLine(tint.copy(.23f),start,androidx.compose.ui.geometry.Offset(size.width-radius,radius),size.height,StrokeCap.Round)
+                    drawLine(tint,start,androidx.compose.ui.geometry.Offset(end,radius),size.height,StrokeCap.Round)
+                    drawCircle(tint,radius,androidx.compose.ui.geometry.Offset(end,radius))
                 }
             }
             val playPress = remember { MutableInteractionSource() }
@@ -894,12 +965,12 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val square=minOf(width*.775f,(controlsY-top-23.dp).coerceAtLeast(90.dp))
         val artSize=square+(width-square)*mode
         val size=48.dp+(artSize-48.dp)*f+(width-artSize)*q
-        val y=miniY+12.dp+(((controlsY+top-square)/2*(1-mode))-miniY-12.dp)*f*(1-q) -
-            (miniY+12.dp)*q
-        val x=22.dp*(1-f)+(width-size)/2*f
+        val y=miniY+8.dp+(((controlsY+top-square)/2*(1-mode))-miniY-8.dp)*f*(1-q) -
+            (miniY+8.dp)*q
+        val x=26.dp*(1-f)+(width-size)/2*f
         // Match the previous queue fade without resizing the video surface.
         val fadeHeight=size+(controlsY+16.dp-width)*mode*f*(1f-q)
-        if(f==0f) Art(song,Modifier.offset(22.dp,miniY+12.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
+        if(f==0f) Art(song,Modifier.offset(26.dp,miniY+8.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
         else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(height-bar-234.dp-width)*mode*f).then(slide),
             contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
             pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
