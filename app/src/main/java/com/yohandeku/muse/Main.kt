@@ -59,7 +59,7 @@ class Playback : MediaSessionService() {
     }
 }
 
-data class Song(val uri: Uri, val title: String, val artist: String, val album: String, val duration:Long=0L) {
+data class Song(val uri: Uri, val title: String, val artist: String, val album: String, val duration:Long=0L, val albumId:Long=0L, val trackNumber:Int=0) {
     fun item() = MediaItem.Builder().setMediaId(uri.toString()).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
             .setAlbumTitle(album).setArtworkUri(uri).build()).build()
@@ -67,10 +67,10 @@ data class Song(val uri: Uri, val title: String, val artist: String, val album: 
 
 fun Context.scan() = buildList {
     val base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-    contentResolver.query(base, arrayOf("_id","title","artist","album","duration"),
+    contentResolver.query(base, arrayOf("_id","title","artist","album","duration","album_id","track"),
         "is_music != 0 AND duration >= 30000", null, "date_added DESC")?.use {
         while (it.moveToNext()) add(Song(ContentUris.withAppendedId(base,it.getLong(0)),
-            it.getString(1) ?: "Untitled",it.getString(2) ?: "Unknown",it.getString(3) ?: "",it.getLong(4)))
+            it.getString(1) ?: "Untitled",it.getString(2) ?: "Unknown",it.getString(3) ?: "",it.getLong(4),it.getLong(5),it.getInt(6)))
     }
 }
 
@@ -748,6 +748,21 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     val icons=remember { listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
         Icons.Rounded.Person,Icons.Rounded.Search) }
     val lists=remember { context.getSharedPreferences("songPlaylists",0) }
+    var albumKey by remember { mutableStateOf<String?>(null) }
+    var albumOrder by remember { mutableStateOf(AlbumOrder.AZ) }
+    var albumGrid by remember { mutableStateOf(true) }
+    val albumScroll=androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val albumListScroll=rememberLazyListState()
+    val albums by produceState<List<AlbumCollection>>(emptyList(),library,albumOrder,page==2) {
+        if(page==2) value=withContext(Dispatchers.Default) { collectAlbums(library,albumOrder) }
+    }
+    val openAlbum=remember(albums,albumKey) { albums.firstOrNull { it.key==albumKey } }
+    fun showAlbum(track:Song) {
+        albumKey=albumIdentity(track)
+        query=""
+        page=2
+    }
+    BackHandler(page==2 && albumKey!=null && !expanded && !options) { albumKey=null }
     var selected by remember { mutableStateOf<Song?>(null) }
     var showLists by remember { mutableStateOf(false) }
     var filter by remember(page) { mutableStateOf<SongFilter?>(null) }
@@ -779,7 +794,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     favorites
                 }
                 1 -> filterTracks(library,currentFilter,lists)
-                2 -> library.sortedBy { it.album }
+                2 -> emptyList()
                 3 -> library.sortedBy { it.artist }
                 else -> library.filter { (it.title+" "+it.artist+" "+it.album).contains(search,true) }
             }
@@ -803,15 +818,15 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             if(opened) warm=true else if(closed) { delay(950); warm=false }
         }
         val miniY=height-bottom-136.dp
-        fun startTrack(i:Int) {
-            if(i !in shown.indices) return
+        fun startTrack(i:Int,tracks:List<Song> = shown) {
+            if(i !in tracks.indices) return
             pendingTap?.cancel()
             taps.reset()
             cancelSkip()
-            if(queue!=shown) {
-                queue=shown
+            if(queue!=tracks) {
+                queue=tracks
                 index=i
-                p.setMediaItems(shown.map { it.item() },i,0L)
+                p.setMediaItems(tracks.map { it.item() },i,0L)
                 p.prepare()
                 p.play()
             } else select(i)
@@ -832,6 +847,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         Text(if(collection==1) "Recently Added" else "Recommendations",Modifier.weight(1f),fontWeight=FontWeight.Bold)
                     }
                     Action(Icons.Rounded.Search,"Search") { query="";page=4 }
+                } else if(page==2 && albumKey!=null) {
+                    Action(Icons.Rounded.ArrowBack,"Back") { albumKey=null }
+                    Text(openAlbum?.title ?: "Album",Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.Bold,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
                 } else Column(Modifier.weight(1f)) {
                     Text("MUSE",color=Color.LightGray,fontWeight=FontWeight.Bold,letterSpacing=2.sp,fontSize=12.sp)
                     Text(tabs[page],fontSize=34.sp,lineHeight=40.sp,fontWeight=FontWeight.Bold)
@@ -863,7 +882,20 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Songs, albums, artists")},singleLine=true,shape=CircleShape)
-            key(page,collection,filter) {
+            if(page==2) {
+                if(albumKey==null) AlbumLibrary(albums,albumOrder,{
+                    if(albumOrder!=it) { albumOrder=it;albumScroll.requestScrollToItem(0);albumListScroll.requestScrollToItem(0) }
+                },albumGrid,{albumGrid=it},
+                    albumScroll,albumListScroll,bottom+152.dp) { albumKey=it.key }
+                else if(openAlbum!=null) key(openAlbum.key) {
+                    AlbumDetail(openAlbum,bottom+152.dp,song,playing,
+                        favorite={prefs.getBoolean(it.uri.toString(),false)},revision=revision,
+                        play={startTrack(it,openAlbum.tracks)},options={selected=it})
+                } else Box(Modifier.fillMaxWidth().padding(24.dp),Alignment.Center) {
+                    if(albums.isEmpty()) CircularProgressIndicator()
+                    else Text("Album not available",color=Color.LightGray)
+                }
+            } else key(page,collection,filter) {
                 LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+152.dp)) {
                     if(page==1) item(key="song-heading") {
                         Text(filter?.title ?: "Songs",Modifier.padding(start=20.dp,end=20.dp,bottom=20.dp),
@@ -911,7 +943,6 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                             return@itemsIndexed
                         }
                         val section=when(page) {
-                            2 -> s.album.takeIf { shown.getOrNull(i-1)?.album!=it }
                             3 -> s.artist.takeIf { shown.getOrNull(i-1)?.artist!=it }
                             else -> null
                         }
@@ -937,7 +968,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 val weight by animateFloatAsState(if(active) 2f else 1f,tween(220),label="Tab width")
                 Row(Modifier.weight(weight).fillMaxHeight().clip(CircleShape)
                     .background(if(active) Color.White.copy(.17f) else Color.Transparent)
-                    .clickable { page=i;query="" },horizontalArrangement=Arrangement.Center,
+                    .clickable { if(i==2) albumKey=null; page=i;query="" },horizontalArrangement=Arrangement.Center,
                     verticalAlignment=Alignment.CenterVertically) {
                     Icon(icon,tabs[i],Modifier.size(22.dp),tint=if(active) Color.White else Color.LightGray)
                     if(active) Text(" "+tabs[i],fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -1167,7 +1198,12 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     android.widget.Toast.makeText(context,if(next) "Playing next" else "Added to end of queue",0).show()
                 } else android.widget.Toast.makeText(context,"Queue isn’t ready yet",0).show()
             },
-            browse={if(it.field=="added") revision++ else filter=it},
+            browse={when {
+                it.field=="added" -> revision++
+                it.field=="album" && chosen!=null -> showAlbum(chosen)
+                page==2 && it.field=="artist" -> { query=it.title;page=4 }
+                else -> filter=it
+            }},
             radio={
                 if(chosen!=null) scope.launch {
                     val mix=withContext(Dispatchers.Default) {
@@ -1208,7 +1244,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
             fun closeTo(search:String) { query=search;page=4;up=false;expanded=false;options=false }
-            listOf("Go to Album" to { closeTo(song.album) },
+            listOf("Go to Album" to { showAlbum(song);up=false;expanded=false;options=false },
                 "Go to Artist" to { closeTo(song.artist) },
                 (if(full) "Ambient" else "Immersive") to {
                     full=!full;prefs.edit().putBoolean("full",full).apply();options=false
@@ -1308,3 +1344,4 @@ private class PanelPosition {
     }
     return panel
 }
+

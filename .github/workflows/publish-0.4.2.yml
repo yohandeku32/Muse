@@ -1,0 +1,73 @@
+name: Publish signed Muse 0.4.2
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.4.2.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: Muse-unsigned
+          run-id: 53006873213
+          github-token: ${{ github.token }}
+          path: build-input
+      - name: Verify offline signature and release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.2.apk
+          echo '97f3fb3bfc0b398221f5e1df2a92dfed1e55da57c0feaf9289bbafd04de8457c  build-input/unsigned.apk' | sha256sum -c -
+          git diff --exit-code 48972bd1e32f829c78a368c1b4c20cca7b8024a4 HEAD -- app settings.gradle
+          python3 ci/assemble_signed.py build-input/unsigned.apk ci/v0.4.2.signature.json "$apk"
+          echo '8ffda1e6628aa3d58f97d875a6292263297aa8a0e18e97ab3c128089ce6e66ec  Muse-v0.4.2.apk' | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > verification
+          cat verification
+          grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb' verification
+          "$sdk/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='26' versionName='0.4.2'" metadata
+          if grep -q 'application-debuggable' metadata; then exit 1; fi
+          unzip -l "$apk" | grep assets/dexopt/baseline.prof
+          gh release download v0.4.1 -p Muse-v0.4.1.apk
+          echo 'f00a28eef1e58afd4a6a3f4a166f115e0ec02418b3cdc968497b54f37a9eb6b8  Muse-v0.4.1.apk' | sha256sum -c -
+          "$sdk/apksigner" verify --print-certs Muse-v0.4.1.apk | grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb'
+          sudo chmod 666 /dev/kvm
+      - name: Test in-place upgrade on Android 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb install -g Muse-v0.4.1.apk
+            adb install -r Muse-v0.4.2.apk
+            adb shell dumpsys package com.yohandeku.muse | grep 'versionName=0.4.2'
+            adb shell am force-stop com.yohandeku.muse
+            python3 ci/album-smoke.py
+            adb shell pidof com.yohandeku.muse
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Signed-album-captures
+          path: album-captures/
+      - name: Publish verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.2.apk
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create v0.4.2 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --title 'Muse v0.4.2 — Editorial Albums' --notes 'Editorial Albums with a featured album, two-column artwork grid, ordering, compact list view, and dedicated album details. Existing Muse player, artwork animation, Home, mini-player, and gesture optimizations preserved. Optimized Android release build signed with the original permanent Muse v0.4.0 certificate. Android 10+.'
+          gh release download v0.4.2 -p "$apk" -D verify
+          cmp "$apk" "verify/$apk"
