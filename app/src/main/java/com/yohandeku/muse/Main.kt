@@ -584,6 +584,19 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     }
     val open=rememberPanel(expanded)
     val sheet=rememberPanel(up && expanded)
+    // Only repair a stranded page after the existing swipe/skip animation has stopped.
+    LaunchedEffect(pager,index,expanded) {
+        if(!expanded) return@LaunchedEffect
+        fun stranded() = open.value==1f && !userPaging && !pager.isScrollInProgress &&
+            index in queue.indices && (pager.currentPage!=index || kotlin.math.abs(pager.currentPageOffsetFraction)>.001f)
+        snapshotFlow { stranded() }.collectLatest { needsRepair ->
+            if(needsRepair) {
+                withFrameNanos { }
+                withFrameNanos { }
+                if(stranded()) pager.requestScrollToPage(index,0f)
+            }
+        }
+    }
     val tabs=listOf("Home","Songs","Albums","Artists","Search")
     val icons=listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
         Icons.Rounded.Person,Icons.Rounded.Search)
@@ -687,7 +700,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                             Text("Songs",Modifier.padding(16.dp),fontSize=21.sp,fontWeight=FontWeight.Bold)
                         }
                     }
-                    itemsIndexed(shown,key={_,s->s.uri.toString()}) { i,s ->
+                    itemsIndexed(if(page==0) shown.take(5) else shown,key={_,s->s.uri.toString()}) { i,s ->
                         val section=when(page) {
                             2 -> s.album.takeIf { shown.getOrNull(i-1)?.album!=it }
                             3 -> s.artist.takeIf { shown.getOrNull(i-1)?.artist!=it }
