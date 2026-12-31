@@ -101,7 +101,7 @@ class Main : ComponentActivity() {
                     val list = songs
                     val player = controller
                     if (allowed && player!=null && !list.isNullOrEmpty())
-                        Muse(player,list) { refresh++ }
+                        Muse(player,list,this@Main.window) { refresh++ }
                     else Column(Modifier.safeDrawingPadding().padding(30.dp),
                         Arrangement.Center,Alignment.CenterHorizontally) {
                         Text("Muse",fontSize=44.sp,fontWeight=FontWeight.Bold)
@@ -229,16 +229,16 @@ private fun Modifier.playbackBounce(source: MutableInteractionSource): Modifier 
 @Composable fun Action(icon:ImageVector,label:String,click:()->Unit) {
     IconButton(click) { Icon(icon,label) }
 }
-@Composable fun Info(song:Song,mod:Modifier,small:Boolean=false) {
+@Composable fun Info(song:Song,mod:Modifier,small:Boolean=false,collapse:Float=0f) {
     Column(mod) {
         val title=song.title.substringBefore(" (")
-        Text(if(small) song.title else title,fontSize=if(small) 15.sp else 28.sp,
+        Text(if(small) song.title else title,fontSize=if(small) 15.sp else (28f-13f*collapse).sp,
             overflow=TextOverflow.Ellipsis,color=Color.White,lineHeight=30.sp,
             fontWeight=FontWeight.Bold,maxLines=1)
-        if(!small && title!=song.title) Text(song.title.substringAfter(" (").removeSuffix(")"),
-            fontSize=19.sp,lineHeight=22.sp,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
+        if(!small && title!=song.title && collapse<1f) Text(song.title.substringAfter(" (").removeSuffix(")"),
+            modifier=Modifier.height(22.dp*(1f-collapse)).alpha(1f-collapse),fontSize=19.sp,lineHeight=22.sp,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
         Text(song.artist,color=Color.White.copy(.81f),maxLines=1,overflow=TextOverflow.Ellipsis,
-            fontSize=if(small) 13.sp else 16.sp)
+            fontSize=if(small) 13.sp else (16f-3f*collapse).sp)
     }
 }
 fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
@@ -300,38 +300,15 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 drawLine(Color.White,a.copy(x=x,y=7.dp.toPx()),a.copy(x=x,y=size.height-7.dp.toPx()),3.dp.toPx(),StrokeCap.Round)
             }
         }
-        val context=LocalContext.current
-        val label=key(song.uri) { produceState("") { value=quality(context,song.uri) }.value }
         Box(Modifier.fillMaxWidth().height(21.dp),contentAlignment=Alignment.Center) {
             Text(time(position),Modifier.align(Alignment.CenterStart),fontSize=12.sp)
-            if(label.isNotEmpty()) Row(
-                Modifier.clip(RoundedCornerShape(4.dp)).background(Color.White.copy(.09f))
-                    .padding(horizontal=7.dp,vertical=2.dp),
-                verticalAlignment=Alignment.CenterVertically
-            ) {
-                Canvas(Modifier.size(15.dp,10.dp)) {
-                    val stroke=androidx.compose.ui.graphics.drawscope.Stroke(.85.dp.toPx(),cap=StrokeCap.Round)
-                    repeat(3) { i ->
-                        val start=size.width*(.04f+i*.155f)
-                        val span=size.width*.61f
-                        val curve=Path().apply {
-                            moveTo(start,center.y)
-                            cubicTo(start+span*.22f,-size.height*.95f,
-                                start+span*.78f,size.height*1.95f,start+span,center.y)
-                        }
-                        drawPath(curve,tint,style=stroke)
-                    }
-                }
-                Spacer(Modifier.width(5.dp))
-                Text(label,color=tint,fontWeight=FontWeight.Medium,fontSize=11.sp,lineHeight=15.sp,maxLines=1)
-            }
             Text("-"+time((length-position).coerceAtLeast(0)),Modifier.align(Alignment.CenterEnd),fontSize=12.sp)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Muse(p:MediaController,library:List<Song>,scan:()->Unit) {
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable fun Muse(p:MediaController,library:List<Song>,window:android.view.Window,scan:()->Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("muse",0) }
     var queue by remember { mutableStateOf(library) }
@@ -341,6 +318,22 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     var query by remember { mutableStateOf("") }
     var options by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    DisposableEffect(window,view,expanded) {
+        val bars = androidx.core.view.WindowCompat.getInsetsController(window,view)
+        val status = androidx.core.view.WindowInsetsCompat.Type.statusBars()
+        val previous = bars.systemBarsBehavior
+        if (expanded) {
+            bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(status)
+        }
+        onDispose {
+            if (expanded) {
+                bars.show(status)
+                bars.systemBarsBehavior = previous
+            }
+        }
+    }
     var up by remember { mutableStateOf(false) }
     var full by remember { mutableStateOf(prefs.getBoolean("full",false)) }
     var revision by remember { mutableIntStateOf(0) }
@@ -470,7 +463,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val height=maxHeight
         val width=maxWidth
         val h=constraints.maxHeight.toFloat()
-        val top=WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        val top=WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
         val bottom=WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
         val f=open.value
         val q=sheet.value
@@ -624,20 +617,25 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(.24f)),tint=Color.White)
             }
             Box(Modifier.offset(y=controlsY+(1-f)*200.dp-12.dp*(1-q)).fillMaxWidth().padding(horizontal=22.dp).alpha(f)) {
-                Row(Modifier.fillMaxWidth().padding(end=if(q>.5f) width*.51f else 0.dp),
-                    verticalAlignment=Alignment.CenterVertically) {
-                    Crossfade(song,Modifier.weight(1f)) { Info(it,Modifier.fillMaxWidth(),q>.5f) }
-                    if(q<.5f) {
+                // One row follows the drag all the way into the compact header.
+                val t = q*q*(3f-2f*q)
+                val reserve = (t / .72f).coerceIn(0f,1f)
+                val actionsAlpha = (1f - t * 3f).coerceIn(0f,1f)
+                Box(Modifier.fillMaxWidth()) {
+                    val inset = 96.dp*actionsAlpha + (width-44.dp)*.58f*reserve
+                    Crossfade(song,Modifier.fillMaxWidth().padding(end=inset)) {
+                        Info(it,Modifier.fillMaxWidth(),collapse=reserve)
+                    }
+                    if(actionsAlpha > 0f) Row(Modifier.align(Alignment.CenterEnd).alpha(actionsAlpha)) {
                         Action(if(favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,"Favorite",::star)
                         Action(Icons.Rounded.MoreHoriz,"Options") { options=true }
                     }
                 }
-                Box(Modifier.offset(y=78.dp-30.dp*q)) { Timeline(p,song,playing,tint) }
-                val compact=q>=.5f
-                val visibility=kotlin.math.abs(2f*q-1f)
-                Row(Modifier.align(Alignment.TopEnd).offset(y=if(compact) 0.dp else 151.dp-30.dp*q+12.dp*(1-q))
-                    .alpha(visibility)
-                    .fillMaxWidth(if(compact) .55f else 1f-.3f*q).height(if(compact) 40.dp else 80.dp-40.dp*q),
+                // Fade the seek bar as the controls cross its position.
+                val seekAlpha = maxOf(1f-t/.16f,(t-.87f)/.13f).coerceIn(0f,1f)
+                Box(Modifier.offset(y=78.dp-30.dp*t).alpha(seekAlpha)) { Timeline(p,song,playing,tint) }
+                Row(Modifier.align(Alignment.TopEnd).offset(y=163.dp*(1f-t))
+                    .fillMaxWidth(1f-.45f*reserve).height(80.dp-40.dp*t),
                     horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                     listOf(Icons.Rounded.SkipPrevious,playIcon,Icons.Rounded.SkipNext).forEachIndexed { i,icon ->
                         val end=10.dp
@@ -652,7 +650,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                             .background(if(i==1) tint else Color.White.copy(.15f))
                             .clickable(interactionSource = press, indication = LocalIndication.current) { if(i==1) toggle() else move(i-1) },Alignment.Center) {
                             Icon(icon,listOf("Previous","Play / Pause","Next")[i],
-                                Modifier.size(if(i==1) 33.dp else 26.dp),tint=if(i==1) dark else tint)
+                                Modifier.size(if(i==1) 33.dp-7.dp*t else 26.dp-5.dp*t),tint=if(i==1) dark else tint)
                         }
                     }
                 }
