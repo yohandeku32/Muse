@@ -122,10 +122,12 @@ class Main : ComponentActivity() {
     }
 }
 
-private val cache = object : android.util.LruCache<String,Bitmap>(32000) {
+private val cache = object : android.util.LruCache<String,Bitmap>((Runtime.getRuntime().maxMemory()/8192L).coerceIn(12000L,32000L).toInt()) {
     override fun sizeOf(key:String,value:Bitmap) = value.byteCount/1024
 }
 // Shared per-key reads prevent the pager, palette and prefetch from decoding in parallel.
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private val artIO=Dispatchers.IO.limitedParallelism(2)
 private val locks=Array(32) { kotlinx.coroutines.sync.Mutex() }
 private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
     val key="$px:${song.uri}"
@@ -134,7 +136,7 @@ private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
     lock.lock()
     try {
         cache.get(key)?.let { return it }
-        return withContext(Dispatchers.IO) {
+        return withContext(artIO) {
             val bitmap=try { resolver.loadThumbnail(song.uri, Size(px,px),null) }
                 catch (_:java.io.IOException) { null }
                 catch (_:SecurityException) { null }
@@ -699,7 +701,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         for(offset in listOf(0,1,-1,2,3,4)) {
             val track=queue.getOrNull(index+offset) ?: continue
             readArt(context.contentResolver,track,160)
-            if(offset<=3) readArt(context.contentResolver,track,1000)
+            if(offset<=1) readArt(context.contentResolver,track,1000)
         }
     }
 
@@ -783,8 +785,16 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val h=constraints.maxHeight.toFloat()
         val top=WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
         val bottom=WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
-        val f=open.value.coerceIn(0f,1f)
-        val q=sheet.value*f
+        val closed by remember { derivedStateOf { open.value<=0f } }
+        val opened by remember { derivedStateOf { open.value>=1f } }
+        val navVisible by remember { derivedStateOf { open.value<.24f } }
+        val q by remember { derivedStateOf { sheet.value*open.value } }
+        // Keep a single pager/decoder alive during a reversed drag, but free it
+        // once the player has actually stayed minimized.
+        var warm by remember(id) { mutableStateOf(false) }
+        LaunchedEffect(closed,opened,id) {
+            if(opened) warm=true else if(closed) { delay(950); warm=false }
+        }
         val miniY=height-bottom-136.dp
         fun startTrack(i:Int) {
             if(i !in shown.indices) return
@@ -800,7 +810,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             } else select(i)
             expanded=true
         }
-        if(f<1f) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=top)) {
+        if(!opened) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=top)) {
             Row(Modifier.padding(horizontal=16.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) {
                 if(page==0) {
                     if(collection==0) Box(Modifier.weight(1f)) { HomeProfile(prefs) }
@@ -893,8 +903,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
-        val drop=(f/.24f).coerceIn(0f,1f)
-        if(drop<1f) Row(Modifier.align(Alignment.BottomCenter).width((width*.82f).coerceIn(minOf(width,300.dp),460.dp))
+        if(navVisible) Row(Modifier.align(Alignment.BottomCenter).width((width*.82f).coerceIn(minOf(width,300.dp),460.dp))
             .offset(y=-bottom-4.dp).graphicsLayer { translationY=(bottom+76.dp).toPx()*(open.value/.24f).coerceIn(0f,1f) }.height(60.dp)
             .clip(CircleShape).background(Color(0xff212122)).padding(6.dp),
             verticalAlignment=Alignment.CenterVertically) {
@@ -912,17 +921,15 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
 
         val density=LocalDensity.current.density
-        val slide = Modifier.draggable(rememberDraggableState { delta ->
-            open.drag(delta,(h*.80f).coerceAtLeast(1f))
-        }, Orientation.Vertical,enabled=!up && sheet.value==0f,onDragStopped={ v ->
-            expanded=open.release(v/density,h*.80f/density)
-        })
-        if(f<1f) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
+        // Keep gesture input outside animated layers so the moving artwork never rescales drag deltas.
+        val slide = if(up || sheet.value!=0f) Modifier else Modifier.panelSwipe(open,h*.80f) { expanded=it }
+        if(!opened) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
+            .then(slide)
             .graphicsLayer {
                 translationY=-76.dp.toPx()*open.value
                 alpha=(1f-open.value*2f).coerceIn(0f,1f)
             }.clip(CircleShape)
-            .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark))).then(slide)
+            .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark)))
             .clickable { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end=10.dp)) {
                 Text(song.title,fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -953,7 +960,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 Icon(Icons.Rounded.SkipNext,"Next")
             }
         }
-        if(f>0f) Box(Modifier.fillMaxSize().alpha(f).background(Color.Black).then(slide)) {
+        if(!closed) Box(Modifier.fillMaxSize().graphicsLayer { alpha=open.value }.background(Color.Black).then(slide)) {
             // Read the continuous pager fraction only in the layer, not in the
             // composition containing the entire library and playback controls.
             val pair by remember(pager,queue.size) {
@@ -975,17 +982,31 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val mode by animateFloatAsState(if(full) 1f else 0f,tween(460),label="Immersive")
         val square=minOf(width*.775f,(controlsY-top-23.dp).coerceAtLeast(90.dp))
         val artSize=square+(width-square)*mode
-        val size=48.dp+(artSize-48.dp)*f+(width-artSize)*q
-        val y=miniY+8.dp+(((controlsY+top-square)/2*(1-mode))-miniY-8.dp)*f*(1-q) -
-            (miniY+8.dp)*q
-        val x=26.dp*(1-f)+(width-size)/2*f
-        // Match the previous queue fade without resizing the video surface.
-        val fadeHeight=size+(controlsY+16.dp-width)*mode*f*(1f-q)
-        if(f==0f) Art(song,Modifier.offset(26.dp,miniY+8.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
-        else HorizontalPager(pager,Modifier.offset { IntOffset(0,y.roundToPx()) }.fillMaxWidth().height(size+(height-bar-234.dp-width)*mode*f).then(slide),
-            contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
-            pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
-            userScrollEnabled=expanded && !up && f==1f && q==0f,beyondViewportPageCount=1) { i ->
+        // Measure artwork once at full size. The shared layer moves from the
+        // miniature bounds to its destination without resizing TextureView.
+        val surfaceHeight=(width+(height-bar-234.dp-width)*mode).coerceAtLeast(48.dp)
+        val displayWidth=artSize+(width-artSize)*q
+        val targetY=(controlsY+top-square)/2*(1-mode)*(1-q)
+        val fadeHeight=(displayWidth+(controlsY+16.dp-width)*mode*(1f-q))*(width/displayWidth)
+        if(closed) Art(song,Modifier.offset(26.dp,miniY+8.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
+        if(!closed || warm) HorizontalPager(pager,Modifier.fillMaxWidth().height(surfaceHeight)
+            .then(if(closed) Modifier else slide)
+            .graphicsLayer {
+                val progress=open.value
+                transformOrigin=TransformOrigin(0f,0f)
+                val w=48.dp+(displayWidth-48.dp)*progress
+                scaleX=w/width
+                scaleY=scaleX
+                translationX=(26.dp*(1-progress)+(width-w)/2*progress).toPx()
+                translationY=if(progress==0f) height.toPx() else
+                    ((miniY+8.dp)*(1-progress)+targetY*progress).toPx()
+                alpha=if(progress==0f) 0f else 1f
+                clip=true
+                val corner=(16.dp+3.dp*progress)*(1-q)*(1-mode*progress)
+                shape=RoundedCornerShape(corner/scaleX)
+            },
+            pageSpacing=22.dp,
+            userScrollEnabled=expanded && !up && opened && q==0f,beyondViewportPageCount=1) { i ->
             val s=queue.getOrNull(i) ?: return@HorizontalPager
             Box(Modifier.fillMaxSize().then(if(mode>0 || q>0) Modifier
                 .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
@@ -993,19 +1014,19 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     drawContent()
                     // Reveal the existing full-screen blurred cover behind the artwork.
                     val topAlpha=1f-.62f*q
-                    val edgeAlpha=(1f-mode*f)*(1f-q)
+                    val edgeAlpha=(1f-mode*open.value)*(1f-q)
                     drawRect(Brush.verticalGradient(
                         0f to Color.Black.copy(alpha=topAlpha),
                         .63f to Color.Black.copy(alpha=topAlpha),
                         1f to Color.Black.copy(alpha=edgeAlpha),
                         endY=fadeHeight.toPx().coerceAtLeast(1f)
                     ),blendMode=BlendMode.DstIn)
-                } else Modifier).clip(RoundedCornerShape((16.dp+3.dp*f)*(1-q)*(1-mode*f)))
+                } else Modifier)
                 .clickable { if(!expanded) expanded=true else if(up) up=false else {
                     full=!full;prefs.edit().putBoolean("full",full).apply()
                 } }) {
                 Art(s,Modifier.fillMaxSize(),true)
-                if(s==song && f==1f && (video!=null || (full && online))) {
+                if(s==song && (opened || warm) && (video!=null || (full && online))) {
                     key(id,video) { MotionArt(song,video) { movingTone=it } }
                 }
                 if(mode>0f && !lightCover) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
@@ -1015,8 +1036,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
         }
 
-        if(f>0f) CompositionLocalProvider(LocalContentColor provides ink) {
-            Box(Modifier.offset { IntOffset(0,(controlsY+(1-f)*200.dp-12.dp*(1-q)).roundToPx()) }.fillMaxWidth().padding(horizontal=22.dp).alpha(queueVisibility(f))) {
+        if(!closed) CompositionLocalProvider(LocalContentColor provides ink) {
+            Box(Modifier.offset { IntOffset(0,(controlsY+(1-open.value)*200.dp-12.dp*(1-q)).roundToPx()) }.fillMaxWidth().padding(horizontal=22.dp).graphicsLayer { alpha=queueVisibility(open.value) }) {
                 // One row follows the drag all the way into the compact header.
                 val t = q*q*(3f-2f*q)
                 val reserve = (t / .72f).coerceIn(0f,1f)
@@ -1061,9 +1082,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             },Orientation.Vertical,onDragStopped={ v ->
                 up=sheet.release(v/density,queueTravel/density)
             })
-            Column(Modifier.offset { IntOffset(0,(height-(bar+(panelH-bar)*q)*f).roundToPx()) }.fillMaxWidth()
-                .height(bar+(panelH-bar)*q).clipToBounds()
-                .graphicsLayer { alpha=queueVisibility(f) }
+            Column(Modifier.offset { IntOffset(0,(height-(bar+(panelH-bar)*sheet.value)*open.value).roundToPx()) }.fillMaxWidth()
+                .height(maxOf(panelH,bar)).clipToBounds()
+                .graphicsLayer { alpha=queueVisibility(open.value) }
                 .padding(start=22.dp,end=22.dp,bottom=bottom)) {
                 Column(Modifier.fillMaxWidth().then(dragQueue).clickable { up=!up }) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
@@ -1143,6 +1164,48 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     }
 }
 
+
+// Use the displacement from DOWN, including the final UP sample. On busy
+// devices several MOVE events can be batched into the last input frame.
+@Composable private fun Modifier.panelSwipe(panel:PanelPosition, travelPx:Float, settle:(Boolean)->Unit):Modifier {
+    val finish by rememberUpdatedState(settle)
+    return pointerInput(panel,travelPx) {
+        val travel=travelPx.coerceAtLeast(1f)
+        val slop=viewConfiguration.touchSlop
+        awaitEachGesture {
+            val pass=androidx.compose.ui.input.pointer.PointerEventPass.Initial
+            val down=awaitFirstDown(requireUnconsumed=false,pass=pass)
+            val tracker=androidx.compose.ui.input.pointer.util.VelocityTracker()
+            tracker.addPosition(down.uptimeMillis,down.position)
+            var owned=false
+            var last=down.position.y
+            try {
+                while(true) {
+                    val event=awaitPointerEvent(pass)
+                    val change=event.changes.firstOrNull { it.id==down.id } ?: break
+                    if(event.changes.size>1 || change.isConsumed) break
+                    val delta=change.position-down.position
+                    tracker.addPosition(change.uptimeMillis,change.position)
+                    if(!owned) {
+                        if(kotlin.math.abs(delta.x)>slop && kotlin.math.abs(delta.x)>=kotlin.math.abs(delta.y)) break
+                        if(kotlin.math.abs(delta.y)>slop) owned=true
+                    }
+                    if(owned) {
+                        change.consume()
+                        panel.drag(change.position.y-last,travel)
+                        last=change.position.y
+                    }
+                    if(!change.pressed) break
+                }
+            } finally {
+                if(owned) {
+                    val speed=tracker.calculateVelocity().y/density
+                    finish(panel.release(speed,travel/density))
+                }
+            }
+        }
+    }
+}
 
 private class PanelPosition {
     var value by mutableFloatStateOf(0f)

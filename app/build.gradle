@@ -15,12 +15,21 @@ android {
   applicationId 'com.yohandeku.muse'
   minSdk 29
   targetSdk 35
-  versionCode 23
-  versionName '0.3.15'
+  versionCode 24
+  versionName '0.4.0'
+ }
+ buildTypes {
+  release {
+   debuggable false
+   minifyEnabled true
+   shrinkResources true
+   proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+  }
  }
  buildFeatures { compose true; buildConfig true }
 }
 dependencies {
+ implementation 'androidx.profileinstaller:profileinstaller:1.4.1'
  implementation 'com.google.zxing:core:3.5.3'
  testImplementation 'junit:junit:4.13.2'
  testImplementation 'org.json:json:20240303'
