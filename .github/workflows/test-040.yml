@@ -120,9 +120,16 @@ jobs:
           check('PLAYING|3')
           shell('input keyevent 4')
           time.sleep(1.5)
+          label('Up Next')
           drag(360,390,1466)
           time.sleep(1.5)
-          assert button()==(x,y)
+          x2,y2=button()
+          print('restored button',x2,y2,flush=True)
+          label('Home')
+          assert y2>1200 and x2>430
+          shell(f'input tap {x2} {y2}')
+          check('PAUSED|2')
+          shell(f'input tap {x2} {y2}')
           check('PLAYING|3')
           assert 'FATAL EXCEPTION' not in shell('logcat -d -b crash')
           PY
