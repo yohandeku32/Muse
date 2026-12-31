@@ -461,7 +461,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
 
 @Composable private fun HomeHeading(label:String,all:()->Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=16.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text(label,Modifier.weight(1f),fontSize=18.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold)
+        Text(label,Modifier.weight(1f,fill=false),fontSize=18.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold)
         IconButton(onClick=all) { Icon(Icons.Rounded.ChevronRight,"Lihat Semua",tint=Color.LightGray) }
     }
 }
@@ -497,7 +497,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 Box(Modifier.size(side).clip(RoundedCornerShape(14.dp)).clickable { play(track) }) {
                     val bitmap=cover(track,420)
                     if(bitmap!=null) Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-                    else Art(track,Modifier.fillMaxSize())
+                    else Box(Modifier.fillMaxSize().background(Color(0xff242429)),Alignment.Center) {
+                        Icon(Icons.Rounded.MusicNote,null,tint=Color.Gray)
+                    }
                     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,
                         Color.Transparent,Color.Black.copy(.88f)))).padding(11.dp),Arrangement.Bottom) {
                         Text(track.title,fontWeight=FontWeight.SemiBold,fontSize=14.sp,lineHeight=19.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color.White)
@@ -854,18 +856,19 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         if(page==0) {
                             val uri=s.uri.toString()
                             val liked=remember(uri,revision) { prefs.getBoolean(uri,false) }
-                            Row(Modifier.fillMaxWidth().clickable { startTrack(i) }.padding(horizontal=18.dp,vertical=7.dp),
+                            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=2.dp)
+                                .clip(RoundedCornerShape(12.dp)).background(Color(0xff19191b))
+                                .clickable { startTrack(i) }.padding(start=8.dp,top=6.dp,bottom=6.dp),
                                 verticalAlignment=Alignment.CenterVertically) {
                                 Art(s,Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)))
                                 Info(s,Modifier.weight(1f).padding(horizontal=10.dp),true)
-                                Icon(if(song==s && playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,null,Modifier.size(16.dp),tint=Color.LightGray)
+                                if(song==s && playing) Icon(Icons.Rounded.GraphicEq,null,Modifier.size(16.dp),tint=Color.LightGray)
                                 if(s.duration>0) Text(time(s.duration),fontSize=13.sp,color=Color.LightGray)
                                 IconButton(onClick={prefs.edit().putBoolean(uri,!liked).apply();revision++}) {
                                     Icon(if(liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                         if(liked) "Hapus dari favorit" else "Tambah ke favorit",Modifier.size(20.dp),tint=if(liked) tint else Color.LightGray)
                                 }
                             }
-                            HorizontalDivider(Modifier.padding(start=74.dp,end=18.dp),color=Color.White.copy(.08f))
                             return@itemsIndexed
                         }
                         val section=when(page) {
@@ -888,7 +891,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
         val drop=(f/.24f).coerceIn(0f,1f)
         if(drop<1f) Row(Modifier.align(Alignment.BottomCenter).width((width*.82f).coerceIn(minOf(width,300.dp),460.dp))
-            .offset(y=(bottom+76.dp)*drop-bottom-4.dp).height(60.dp)
+            .offset(y=-bottom-4.dp).graphicsLayer { translationY=(bottom+76.dp).toPx()*(open.value/.24f).coerceIn(0f,1f) }.height(60.dp)
             .clip(CircleShape).background(Color(0xff212122)).padding(6.dp),
             verticalAlignment=Alignment.CenterVertically) {
             icons.forEachIndexed { i,icon ->
@@ -910,8 +913,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }, Orientation.Vertical,enabled=!up && sheet.value==0f,onDragStopped={ v ->
             expanded=open.release(v/density)
         })
-        if(f<1f) Row(Modifier.offset(14.dp,miniY-76.dp*f).width(width-28.dp).height(64.dp)
-            .alpha((1f-f*2f).coerceAtLeast(0f)).clip(CircleShape)
+        if(f<1f) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
+            .graphicsLayer {
+                translationY=-76.dp.toPx()*open.value
+                alpha=(1f-open.value*2f).coerceIn(0f,1f)
+            }.clip(CircleShape)
             .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark))).then(slide)
             .clickable { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end=10.dp)) {
