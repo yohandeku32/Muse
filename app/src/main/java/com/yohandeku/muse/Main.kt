@@ -138,7 +138,8 @@ private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
             val bitmap=try { resolver.loadThumbnail(song.uri, Size(px,px),null) }
                 catch (_:java.io.IOException) { null }
                 catch (_:SecurityException) { null }
-                catch (_:IllegalArgumentException) { null }
+                catch (e:CancellationException) { throw e }
+                catch (_:RuntimeException) { null }
             bitmap?.also { cache.put(key,it) }
         }
     } finally { lock.unlock() }
@@ -162,7 +163,7 @@ private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
     }
 }
 
-internal data class CoverTone(val accent:Color, val texture:Bitmap)
+internal data class CoverTone(val accent:Color, val texture:Bitmap, val light:Boolean)
 private val tones = android.util.LruCache<Bitmap,CoverTone>(24)
 
 internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
@@ -175,6 +176,7 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
     src.getPixels(pixels,0,n,0,0,n,n)
 
     // Pool neighbouring hues across the red wraparound. Ignore tiny highlights.
+    val light=isLightCover(pixels)
     val votes=FloatArray(24)
     val bins=IntArray(pixels.size) { -1 }
     val hsv=FloatArray(3)
@@ -191,7 +193,7 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
         colorful++
     }
     val best=votes.indices.maxBy { votes[it]+.65f*(votes[(it+23)%24]+votes[(it+1)%24]) }
-    val neutral=colorful < pixels.size/12
+    val neutral=colorful < pixels.size/(if(light) 60 else 12)
     var red=0; var green=0; var blue=0; var count=0
     for(i in pixels.indices) {
         val distance=kotlin.math.abs(bins[i]-best)
@@ -202,7 +204,9 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
         blue+=c and 255
         count++
     }
+    count=count.coerceAtLeast(1)
     val accent=Color(red/count,green/count,blue/count)
+    if(!cache) return CoverTone(accent,src,light)
     repeat(6) { pass ->
         pixels=IntArray(n*n) { pos ->
             var r=0; var g=0; var b=0
@@ -226,7 +230,7 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
         val gain=minOf(1.12f,.70f/maxOf(.01f,peak),.54f/maxOf(.01f,.213f*r+.715f*g+.072f*b))
         pixels[i]=android.graphics.Color.rgb((255*r*gain).toInt(),(255*g*gain).toInt(),(255*b*gain).toInt())
     }
-    return CoverTone(accent,Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888))
+    return CoverTone(accent,Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888),light)
         .also { if(cache) tones.put(source,it) }
 }
 
@@ -234,29 +238,36 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
     val bitmap=cover(song,160) ?: return null
     return key(bitmap) {
         produceState(tones.get(bitmap)) {
-            if(value==null) value=withContext(Dispatchers.Default) { analyzeCover(bitmap) }
+            if(value==null) value=withContext(Dispatchers.Default) { try { analyzeCover(bitmap) } catch(_:RuntimeException) { null } }
         }.value
     }
 }
 
 @Composable private fun Glow(song:Song,opacity:Float,live:CoverTone?) {
-    val base=coverTone(song)?.texture
-    val texture=live?.texture ?: base
+    val sourceTone=coverTone(song)
+    val base=sourceTone?.texture
+    val hue by animateColorAsState(live?.accent ?: sourceTone?.accent ?: Color.Gray,tween(920),label="Background hue")
+    val light=sourceTone?.light ?: (live?.light==true)
+    val texture=base
     val motion=rememberInfiniteTransition(label="Drift")
     val phase=motion.animateFloat(0f,6.283185f,infiniteRepeatable(tween(16500,easing=LinearEasing)),label="Blur")
     Box(Modifier.fillMaxSize().alpha(opacity).background(Color(0xff191919))) {
-        Crossfade(texture,animationSpec=tween(480),label="Motion blur") { frame ->
-        if(frame!=null) Image(frame.asImageBitmap(),null,Modifier.fillMaxSize().graphicsLayer {
+        if(light) {
+            val paper=lerp(Color(0xfff1f4f6),hue,.075f)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xfffafbfc),paper,lerp(paper,Color.White,.36f)))))
+        } else {
+        if(texture!=null) Image(texture.asImageBitmap(),null,Modifier.fillMaxSize().graphicsLayer {
             val angle=phase.value
             scaleX=1.48f;scaleY=1.46f
             translationX=size.width*.15f*kotlin.math.sin(angle)
             translationY=size.height*.16f*kotlin.math.cos(angle)
             rotationZ=5f*kotlin.math.sin(angle)
         },contentScale=ContentScale.FillBounds)
-        }
+        Box(Modifier.fillMaxSize().background(hue.copy(.29f)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color.Black.copy(.40f),.26f to Color.Black.copy(.12f),
             .43f to Color.Black.copy(.50f),1f to Color.Black.copy(.75f))))
+        }
     }
 }
 
@@ -286,11 +297,11 @@ private fun Modifier.playbackBounce(source: MutableInteractionSource): Modifier 
     Column(mod) {
         val title=song.title.substringBefore(" (")
         Text(if(small) song.title else title,fontSize=if(small) 15.sp else (28f-13f*collapse).sp,
-            overflow=TextOverflow.Ellipsis,color=Color.White,lineHeight=if(small) 19.sp else 30.sp,
+            overflow=TextOverflow.Ellipsis,color=LocalContentColor.current,lineHeight=if(small) 19.sp else 30.sp,
             fontWeight=FontWeight.Bold,maxLines=1)
         if(!small && title!=song.title && collapse<1f) Text(song.title.substringAfter(" (").removeSuffix(")"),
             modifier=Modifier.height(22.dp*(1f-collapse)).alpha(1f-collapse),fontSize=19.sp,lineHeight=22.sp,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
-        Text(song.artist,color=Color.White.copy(.81f),maxLines=1,overflow=TextOverflow.Ellipsis,
+        Text(song.artist,color=LocalContentColor.current.copy(.81f),maxLines=1,overflow=TextOverflow.Ellipsis,
             fontSize=if(small) 13.sp else (16f-3f*collapse).sp)
     }
 }
@@ -350,7 +361,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     drawPath(wave,tint,style=androidx.compose.ui.graphics.drawscope.Stroke(
                         width=stroke,cap=StrokeCap.Round,join=StrokeJoin.Round))
                 }
-                drawLine(Color.White,a.copy(x=x,y=7.dp.toPx()),a.copy(x=x,y=size.height-7.dp.toPx()),3.dp.toPx(),StrokeCap.Round)
+                drawLine(tint,a.copy(x=x,y=7.dp.toPx()),a.copy(x=x,y=size.height-7.dp.toPx()),3.dp.toPx(),StrokeCap.Round)
             }
         }
         Box(Modifier.fillMaxWidth().height(21.dp),contentAlignment=Alignment.Center) {
@@ -399,7 +410,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         }
     }
     var up by remember { mutableStateOf(false) }
-    var full by remember { mutableStateOf(prefs.getBoolean("full",false)) }
+    var full by remember { mutableStateOf(prefs.getBoolean("full",true)) }
     var revision by remember { mutableIntStateOf(0) }
     var repeat by remember { mutableIntStateOf(p.repeatMode) }
     val pager = rememberPagerState { queue.size }
@@ -408,7 +419,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     val id = song.uri.toString()
     val favorite = remember(id,revision) { prefs.getBoolean(id,false) }
     val video = remember(id,revision) { prefs.getString("clip$id",null) }
-    var online by remember { mutableStateOf(prefs.getBoolean("onlineArt",false)) }
+    var online by remember { mutableStateOf(prefs.getBoolean("onlineArt",true)) }
     var consent by remember { mutableStateOf(false) }
     if(consent) AlertDialog(onDismissRequest={consent=false},
         title={Text("Artwork animasi online")},
@@ -458,7 +469,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         }
     }
     fun select(i:Int) {
-        if(i in queue.indices) {
+        if(i in queue.indices && i<p.mediaItemCount && p.isConnected) {
             cancelSkip()
             pendingTap?.cancel()
             taps.reset()
@@ -553,8 +564,11 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     val playIcon = if(showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
     var movingTone by remember(id,video,online,full) { mutableStateOf<CoverTone?>(null) }
     val staticTone=coverTone(song)
-    val accent by animateColorAsState(movingTone?.accent ?: staticTone?.accent ?: Color(0xff666666),tween(420))
+    val accent by animateColorAsState(movingTone?.accent ?: staticTone?.accent ?: Color(0xff666666),tween(880))
+    val lightCover=staticTone?.light ?: (movingTone?.light==true)
+    val ink=if(lightCover) Color(0xff101215) else Color.White
     val tint=lerp(accent,Color.White,.74f)
+    val highlight=if(lightCover) lerp(accent,Color.Black,if(accent.luminance()>.42f) .64f else .25f) else tint
     val dark=lerp(accent,Color.Black,.76f)
     var history by remember { mutableStateOf(prefs.getString("recent","").orEmpty().split("|")) }
     LaunchedEffect(id,playing) {
@@ -615,6 +629,8 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 Box {
                     Action(Icons.Rounded.Settings,"Settings") { menu=true }
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                        if(online) Text("Pencarian online memakai judul, artis dan album lewat artwork.m8tec.top dan Apple.",
+                            Modifier.width(252.dp).padding(horizontal=16.dp,vertical=6.dp),fontSize=12.sp,lineHeight=16.sp)
                         DropdownMenuItem(text={ Text("Artwork animasi · "+if(online) "On" else "Off") },onClick={
                             menu=false
                             if(online) {
@@ -790,14 +806,14 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 if(s==song && f==1f && (video!=null || (full && online))) {
                     key(id,video) { MotionArt(song,video) { movingTone=it } }
                 }
-                if(mode>0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                if(mode>0f && !lightCover) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha=sheet.value }.background(Brush.verticalGradient(
-                    listOf(Color.Transparent,Color.Transparent,Color.Black.copy(.54f),Color.Black.copy(.82f)))))
+                    listOf(Color.Transparent,Color.Transparent,(if(lightCover) Color.White else Color.Black).copy(.54f),(if(lightCover) Color.White else Color.Black).copy(.82f)))))
             }
         }
 
-        if(f>0f) {
+        if(f>0f) CompositionLocalProvider(LocalContentColor provides ink) {
             Box(Modifier.offset(y=controlsY+(1-f)*200.dp-12.dp*(1-q)).fillMaxWidth().padding(horizontal=22.dp).alpha(queueVisibility(f))) {
                 // One row follows the drag all the way into the compact header.
                 val t = q*q*(3f-2f*q)
@@ -815,7 +831,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 }
                 // Fade the seek bar as the controls cross its position.
                 val seekAlpha = maxOf(1f-t/.16f,(t-.87f)/.13f).coerceIn(0f,1f)
-                Box(Modifier.offset(y=78.dp-30.dp*t).alpha(seekAlpha)) { Timeline(p,song,playing,tint) }
+                Box(Modifier.offset(y=78.dp-30.dp*t).alpha(seekAlpha)) { Timeline(p,song,playing,highlight) }
                 Row(Modifier.align(Alignment.TopEnd).offset(y=163.dp*(1f-t))
                     .fillMaxWidth(1f-.45f*reserve).height(80.dp-40.dp*t),
                     horizontalArrangement=Arrangement.spacedBy(7.dp)) {
@@ -829,10 +845,10 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                         }
                         val press = remember { MutableInteractionSource() }
                         Box(Modifier.weight(if(i==1) 2.3f else 1f).fillMaxHeight().playbackBounce(press).clip(shape)
-                            .background(if(i==1) tint else Color.White.copy(.15f))
+                            .background(if(i==1) (if(lightCover) Color.Black else tint) else Color.White.copy(if(lightCover) .72f else .15f))
                             .clickable(interactionSource = press, indication = LocalIndication.current) { if(i==1) toggle() else move(i-1) },Alignment.Center) {
                             Icon(icon,listOf("Previous","Play / Pause","Next")[i],
-                                Modifier.size(if(i==1) 33.dp-7.dp*t else 26.dp-5.dp*t),tint=if(i==1) dark else tint)
+                                Modifier.size(if(i==1) 33.dp-7.dp*t else 26.dp-5.dp*t),tint=if(lightCover) { if(i==1) Color.White else ink } else if(i==1) dark else tint)
                         }
                     }
                 }
@@ -849,11 +865,11 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 .padding(start=22.dp,end=22.dp,bottom=bottom)) {
                 Column(Modifier.fillMaxWidth().then(dragQueue).clickable { up=!up }) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
-                        .size(34.dp,5.dp).clip(CircleShape).background(tint.copy(.5f)))
+                        .size(34.dp,5.dp).clip(CircleShape).background(ink.copy(.42f)))
                     val next=queue.getOrNull(index+1)
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end=12.dp)) {
-                            Text("Up Next",fontSize=13.sp,color=tint)
+                            Text("Up Next",fontSize=13.sp,color=highlight)
                             Text(if(q>.5f) "${queue.size-index-1} lagu" else next?.title ?: "Akhir antrean",
                                 modifier=Modifier.alpha((kotlin.math.abs(q-.5f)*5f).coerceIn(0f,1f)),maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
                         }
@@ -863,14 +879,15 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 }
                 if(q>.22f) LazyColumn(Modifier.weight(1f).clipToBounds().graphicsLayer { alpha=queueVisibility(q) }.padding(top=14.dp)) {
                     items((queue.size-index-1).coerceAtLeast(0)) { j ->
-                        val s=queue[index+1+j]
+                        val s=queue.getOrNull(index+1+j) ?: return@items
                         Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable { select(index+1+j) },
                             verticalAlignment=Alignment.CenterVertically) {
                             Text(s.title,Modifier.weight(1f).padding(end=12.dp),fontSize=16.sp,
                                 maxLines=1,overflow=TextOverflow.Ellipsis)
                             if(j==0) Spacer(Modifier.width(48.dp))
                             if(j>0) Action(Icons.Rounded.ArrowUpward,"Naik") {
-                                val k=index+1+j
+                                val k=queue.indexOf(s)
+                                if(k<=index+1 || k !in 1 until p.mediaItemCount) return@Action
                                 queue=queue.toMutableList().apply { add(k-1,removeAt(k)) }
                                 p.moveMediaItem(k,k-1)
                             }
