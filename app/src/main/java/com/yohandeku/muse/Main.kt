@@ -373,12 +373,20 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val bars = androidx.core.view.WindowCompat.getInsetsController(window,view)
         val status = androidx.core.view.WindowInsetsCompat.Type.statusBars()
         val previous = bars.systemBarsBehavior
+        val originalRate=window.attributes.preferredRefreshRate
+        val display=view.display
+        val rate=display?.supportedModes?.filter {
+            it.physicalWidth==display.mode.physicalWidth && it.physicalHeight==display.mode.physicalHeight &&
+                it.refreshRate in 119f..121f
+        }?.maxOfOrNull { it.refreshRate }
         if (expanded) {
+            if(rate!=null) window.attributes=window.attributes.apply { preferredRefreshRate=rate }
             bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             bars.hide(status)
         }
         onDispose {
             if (expanded) {
+                if(rate!=null) window.attributes=window.attributes.apply { preferredRefreshRate=originalRate }
                 bars.show(status)
                 bars.systemBarsBehavior = previous
             }
@@ -497,11 +505,14 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     }
     val open = remember { Animatable(0f) }
     val sheet = remember { Animatable(0f) }
-    fun settle() {
-        scope.launch { open.animateTo(if(expanded) 1f else 0f,spring(dampingRatio=1f,stiffness=380f)) }
-        scope.launch { sheet.animateTo(if(up) 1f else 0f,tween(330)) }
+    var openRelease by remember { mutableIntStateOf(0) }
+    var queueRelease by remember { mutableIntStateOf(0) }
+    LaunchedEffect(expanded,openRelease) {
+        open.animateTo(if(expanded) 1f else 0f,spring(dampingRatio=1f,stiffness=380f))
     }
-    LaunchedEffect(expanded,up) { settle() }
+    LaunchedEffect(up,queueRelease) {
+        sheet.animateTo(if(up) 1f else 0f,tween(330))
+    }
     val tabs=listOf("Home","Songs","Albums","Artists","Search")
     val icons=listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
         Icons.Rounded.Person,Icons.Rounded.Search)
@@ -638,7 +649,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             scope.launch { open.snapTo((open.value-delta/h).coerceIn(0f,1f)) }
         }, Orientation.Vertical,enabled=!up,onDragStopped={ v ->
             expanded=if(kotlin.math.abs(v)>450) v<0 else open.value>.5f
-            settle()
+            openRelease++
         })
         if(f<1f) Row(Modifier.offset(10.dp,miniY-76.dp*f).width(width-20.dp).height(72.dp)
             .alpha((1f-f*2f).coerceAtLeast(0f)).clip(CircleShape)
@@ -688,7 +699,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             (miniY+12.dp)*q
         val x=22.dp*(1-f)+(width-size)/2*f
         if(f==0f) Art(song,Modifier.offset(22.dp,miniY+12.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
-        else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(controlsY+16.dp-width)*mode*f*(1-q)).then(slide),
+        else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(height-bar-234.dp-width)*mode*f).then(slide),
             contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
             pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
             userScrollEnabled=expanded && !up,beyondViewportPageCount=1) { i ->
@@ -703,15 +714,13 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     full=!full;prefs.edit().putBoolean("full",full).apply()
                 } }) {
                 Art(s,Modifier.fillMaxSize(),true)
-                if(s==song && video!=null && f==1f) key(video) {
-                    MotionCover(video,playing)
-                } else if(s==song && video==null && full && expanded && online && !up && f==1f) {
-                    key(id) { OnlineArt(song,playing) }
+                if(s==song && f==1f && (video!=null || (full && online))) {
+                    key(id,video) { MotionArt(song,video) }
                 }
                 if(mode>0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
-                if(q>0) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(Color.Transparent,Color.Transparent,Color.Black.copy(.54f*q),Color.Black.copy(.82f*q)))))
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha=sheet.value }.background(Brush.verticalGradient(
+                    listOf(Color.Transparent,Color.Transparent,Color.Black.copy(.54f),Color.Black.copy(.82f)))))
             }
         }
 
@@ -755,14 +764,15 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     }
                 }
             }
+            val queueTravel=with(LocalDensity.current) { (panelH-bar).toPx().coerceAtLeast(1f) }
             val dragQueue=Modifier.draggable(rememberDraggableState { delta ->
-                scope.launch { sheet.snapTo((sheet.value-delta/(h*.46f)).coerceIn(0f,1f)) }
+                scope.launch(start=CoroutineStart.UNDISPATCHED) { sheet.snapTo((sheet.value-delta/queueTravel).coerceIn(0f,1f)) }
             },Orientation.Vertical,onDragStopped={ v ->
                 up=if(kotlin.math.abs(v)>450) v<0 else sheet.value>.45f
-                settle()
+                queueRelease++
             })
             Column(Modifier.offset(y=height-(bar+(panelH-bar)*q)*f).fillMaxWidth()
-                .height(bar+(panelH-bar)*q)
+                .height(panelH)
                 .padding(start=22.dp,end=22.dp,bottom=bottom)) {
                 Column(Modifier.fillMaxWidth().then(dragQueue).clickable { up=!up }) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
@@ -836,43 +846,3 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     }
 }
 
-@Composable fun MotionCover(uri:String,playing:Boolean) {
-    val active by rememberUpdatedState(playing)
-    val mp=remember(uri) { android.media.MediaPlayer() }
-    var ready by remember { mutableStateOf(false) }
-    DisposableEffect(mp) { onDispose { mp.release() } }
-    LaunchedEffect(ready,playing) {
-        if(ready) { if(playing) mp.start() else mp.pause() }
-    }
-    AndroidView(modifier=Modifier.fillMaxSize(),factory={ context ->
-        android.view.TextureView(context).apply {
-            isOpaque=false
-            surfaceTextureListener=object:android.view.TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(s:android.graphics.SurfaceTexture,w:Int,h:Int) {
-                    runCatching {
-                        mp.reset()
-                        val surface=android.view.Surface(s)
-                        mp.setSurface(surface)
-                        surface.release()
-                        mp.setVolume(0f,0f)
-                        mp.setDataSource(context,Uri.parse(uri))
-                        mp.setOnErrorListener { _,_,_-> ready=false;alpha=0f;true }
-                        mp.setOnPreparedListener {
-                            it.isLooping=true
-                            ready=true
-                            if(active) it.start() else it.seekTo(1)
-                        }
-                        mp.prepareAsync()
-                    }.onFailure { alpha=0f }
-                }
-                override fun onSurfaceTextureDestroyed(s:android.graphics.SurfaceTexture):Boolean {
-                    ready=false
-                    runCatching { mp.reset() }
-                    return true
-                }
-                override fun onSurfaceTextureSizeChanged(s:android.graphics.SurfaceTexture,w:Int,h:Int) {}
-                override fun onSurfaceTextureUpdated(s:android.graphics.SurfaceTexture) {}
-            }
-        }
-    })
-}
