@@ -698,6 +698,8 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val y=miniY+12.dp+(((controlsY+top-square)/2*(1-mode))-miniY-12.dp)*f*(1-q) -
             (miniY+12.dp)*q
         val x=22.dp*(1-f)+(width-size)/2*f
+        // Match the previous queue fade without resizing the video surface.
+        val fadeHeight=size+(controlsY+16.dp-width)*mode*f*(1f-q)
         if(f==0f) Art(song,Modifier.offset(22.dp,miniY+12.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
         else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(height-bar-234.dp-width)*mode*f).then(slide),
             contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
@@ -708,7 +710,15 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    drawRect(Brush.verticalGradient(0f to Color.Black,.63f to Color.Black,1f to Color.Black.copy((1f-mode*f)*(1f-q))),blendMode=BlendMode.DstIn)
+                    // Reveal the existing full-screen blurred cover behind the artwork.
+                    val topAlpha=1f-.62f*q
+                    val edgeAlpha=(1f-mode*f)*(1f-q)
+                    drawRect(Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha=topAlpha),
+                        .63f to Color.Black.copy(alpha=topAlpha),
+                        1f to Color.Black.copy(alpha=edgeAlpha),
+                        endY=fadeHeight.toPx().coerceAtLeast(1f)
+                    ),blendMode=BlendMode.DstIn)
                 } else Modifier).clip(RoundedCornerShape((16.dp+3.dp*f)*(1-q)*(1-mode*f)))
                 .clickable { if(!expanded) expanded=true else if(up) up=false else {
                     full=!full;prefs.edit().putBoolean("full",full).apply()
