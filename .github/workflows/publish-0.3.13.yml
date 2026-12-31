@@ -1,0 +1,39 @@
+name: Publish Muse 0.3.13
+on:
+  push:
+    branches: [main, home-editorial-b-0313]
+    paths: ['.github/workflows/publish-0.3.13.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle clean assembleDebug testDebugUnitTest
+      - name: Verify APK and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.3.13.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify "$apk"
+          "$(dirname "$tools")/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='21' versionName='0.3.13'" metadata
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then exit 0; fi
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create v0.3.13 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --title "Muse v0.3.13" --notes "Home B dengan Lanjut Putar, koleksi dua baris, dan rekomendasi. Mini player dan navigasi floating v0.3.11 tetap. Android 10+, debug signed."
+          gh release download v0.3.13 -p "$apk" -D verify
+          cmp "$apk" "verify/$apk"
