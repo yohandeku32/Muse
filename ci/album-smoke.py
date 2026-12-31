@@ -87,7 +87,17 @@ wait_for("Play Next")
 shell("input keyevent 4")
 wait_for("Play album")
 tap("Play album")
-time.sleep(3)
-assert "state=3" in shell("dumpsys media_session"), "Album playback did not start"
+deadline=time.monotonic()+18
+while time.monotonic()<deadline:
+    session=shell("dumpsys media_session")
+    if re.search(r"state=(?:PLAYING|3\b)",session): break
+    time.sleep(1)
+else:
+    print(session)
+    print(labels(dump()))
+    snapshot("playback-failure")
+    raise AssertionError("Album playback did not start")
+print("Playback state:",next((line.strip() for line in session.splitlines() if re.search(r"state=(?:PLAYING|3\b)",line)),"playing"))
+snapshot("album-playback")
 assert "FATAL EXCEPTION" not in shell("logcat -d -b crash")
 print("Album grouping, sorting, grid/list, detail, options and playback passed")

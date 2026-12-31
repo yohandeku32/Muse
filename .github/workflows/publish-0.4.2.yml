@@ -53,10 +53,14 @@ jobs:
             adb install -g Muse-v0.4.1.apk
             adb install -r Muse-v0.4.2.apk
             adb shell dumpsys package com.yohandeku.muse | grep 'versionName=0.4.2'
-            adb shell am start -W -n com.yohandeku.muse/.Main
-            sleep 3
+            adb shell am force-stop com.yohandeku.muse
+            python3 ci/album-smoke.py
             adb shell pidof com.yohandeku.muse
-            if adb shell logcat -d -b crash | grep -F 'FATAL EXCEPTION'; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Signed-album-captures
+          path: album-captures/
       - name: Publish verified APK
         env:
           GH_TOKEN: ${{ github.token }}
