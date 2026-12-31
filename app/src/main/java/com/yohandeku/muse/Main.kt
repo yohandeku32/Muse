@@ -278,9 +278,29 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 drawLine(Color.White,a.copy(x=x,y=7.dp.toPx()),a.copy(x=x,y=size.height-7.dp.toPx()),3.dp.toPx(),StrokeCap.Round)
             }
         }
-        Row(Modifier.fillMaxWidth(),Arrangement.SpaceBetween) {
-            Text(time(position),fontSize=12.sp)
-            Text("-"+time((length-position).coerceAtLeast(0)),fontSize=12.sp)
+        val context=LocalContext.current
+        val label=key(song.uri) { produceState("") { value=quality(context,song.uri) }.value }
+        Box(Modifier.fillMaxWidth().height(21.dp),contentAlignment=Alignment.Center) {
+            Text(time(position),Modifier.align(Alignment.CenterStart),fontSize=12.sp)
+            if(label.isNotEmpty()) Row(
+                Modifier.clip(CircleShape).background(tint.copy(.14f))
+                    .border(.7.dp,tint.copy(.26f),CircleShape).padding(horizontal=8.dp),
+                verticalAlignment=Alignment.CenterVertically
+            ) {
+                Canvas(Modifier.size(16.dp,12.dp)) {
+                    val curve=Path()
+                    for(i in 0..48) {
+                        val t=i/48f
+                        val x=size.width*t
+                        val y=center.y-size.height*.39f*kotlin.math.sin(t*15.708f)*kotlin.math.sin(t*3.14159f)
+                        if(i==0) curve.moveTo(x,y) else curve.lineTo(x,y)
+                    }
+                    drawPath(curve,tint,style=androidx.compose.ui.graphics.drawscope.Stroke(1.45.dp.toPx(),cap=StrokeCap.Round))
+                }
+                Spacer(Modifier.width(5.dp))
+                Text(label,fontWeight=FontWeight.SemiBold,fontSize=11.sp,lineHeight=15.sp,maxLines=1)
+            }
+            Text("-"+time((length-position).coerceAtLeast(0)),Modifier.align(Alignment.CenterEnd),fontSize=12.sp)
         }
     }
 }
@@ -515,6 +535,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             .alpha(1-f).clip(RoundedCornerShape(22.dp)).background(Brush.horizontalGradient(listOf(dark,lerp(dark,tint,.13f)))).border(1.dp,tint.copy(.22f),RoundedCornerShape(22.dp)).then(slide)
             .clickable { expanded=true }.padding(start=70.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Info(song,Modifier.weight(1f),true)
+            Action(Icons.Rounded.SkipPrevious,"Previous") { move(-1) }
             FilledIconButton(::toggle,colors=IconButtonDefaults.filledIconButtonColors(containerColor=tint)) {
                 Icon(playIcon,"Play / Pause",tint=dark)
             }
@@ -527,8 +548,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             val low=minOf(current,other)
             Glow(queue[low],1f)
             if(other!=current) Glow(queue[maxOf(current,other)],(current+offset-low).coerceIn(0f,1f))
-            Box(Modifier.align(Alignment.TopCenter).padding(top=top+10.dp).size(35.dp,5.dp)
-                .clip(CircleShape).background(tint.copy(.55f)))
+
         }
         val panelH=height*.57f
         val bar=96.dp+bottom
@@ -540,7 +560,8 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val y=miniY+8.dp+(((controlsY+top-square)/2*(1-mode))-miniY-8.dp)*f*(1-q) -
             (miniY+8.dp)*q
         val x=22.dp*(1-f)+(width-size)/2*f
-        HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(controlsY+16.dp-width)*mode*f*(1-q)).then(slide),
+        if(f==0f) Art(song,Modifier.offset(22.dp,miniY+8.dp).size(48.dp).clip(RoundedCornerShape(11.dp)).clickable { expanded=true })
+        else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(controlsY+16.dp-width)*mode*f*(1-q)).then(slide),
             contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
             pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
             userScrollEnabled=expanded && !up,beyondViewportPageCount=1) { i ->
@@ -566,7 +587,12 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         }
 
         if(f>0f) {
-            Box(Modifier.offset(y=controlsY+(1-f)*200.dp).fillMaxWidth().padding(horizontal=22.dp).alpha(f)) {
+            IconButton(onClick={ if(up) up=false else expanded=false },
+                modifier=Modifier.align(Alignment.TopCenter).padding(top=top).alpha(f).then(slide)) {
+                Icon(Icons.Rounded.KeyboardArrowDown,if(up) "Tutup antrean" else "Mini player",
+                    Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(.24f)),tint=Color.White)
+            }
+            Box(Modifier.offset(y=controlsY+(1-f)*200.dp-12.dp*(1-q)).fillMaxWidth().padding(horizontal=22.dp).alpha(f)) {
                 Row(Modifier.fillMaxWidth().padding(end=if(q>.5f) width*.51f else 0.dp),
                     verticalAlignment=Alignment.CenterVertically) {
                     Crossfade(song,Modifier.weight(1f)) { Info(it,Modifier.fillMaxWidth(),q>.5f) }
@@ -578,7 +604,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 Box(Modifier.offset(y=78.dp-30.dp*q)) { Timeline(p,song,playing,tint) }
                 val compact=q>=.5f
                 val visibility=kotlin.math.abs(2f*q-1f)
-                Row(Modifier.align(Alignment.TopEnd).offset(y=if(compact) 0.dp else 151.dp-30.dp*q)
+                Row(Modifier.align(Alignment.TopEnd).offset(y=if(compact) 0.dp else 151.dp-30.dp*q+12.dp*(1-q))
                     .alpha(visibility)
                     .fillMaxWidth(if(compact) .55f else 1f-.3f*q).height(if(compact) 40.dp else 80.dp-40.dp*q),
                     horizontalArrangement=Arrangement.spacedBy(7.dp)) {

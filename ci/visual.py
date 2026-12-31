@@ -13,6 +13,8 @@ if sys.argv[1]=='prepare':
     ImageDraw.Draw(im).ellipse((55,55,585,585),fill='#ff6928')
     im.save('red.jpg')
     subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(),'-loglevel','error','-i','demo.mp3','-i','red.jpg','-map','0:a','-map','1:v','-c','copy','-id3v2_version','3','-metadata','title=Solar','-metadata','album=Solar','-disposition:v','attached_pic','red.mp3'],check=True)
+    for bits,fmt in [(16,'s16'),(24,'s32')]:
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(),'-loglevel','error','-f','lavfi','-i','anullsrc=r=44100','-t','70','-c:a','flac','-sample_fmt',fmt,'-metadata','title=Test '+str(bits),str(bits)+'.flac'],check=True)
     quit()
 
 def frame(name):
@@ -34,7 +36,7 @@ assert delta(a,d,center)<2,'Square cover did not return'
 def track(im):
     rows=[]
     for x in range(60,310):
-        ys=[y for y in range(1045,1080) if min(im.getpixel((x,y)))>156]
+        ys=[y for y in range(1021,1056) if min(im.getpixel((x,y)))>156]
         if ys: rows.append(sum(ys)/len(ys))
     assert len(rows)>225, 'Seek test did not reach the middle'
     print('Track vertical range',max(rows)-min(rows))
