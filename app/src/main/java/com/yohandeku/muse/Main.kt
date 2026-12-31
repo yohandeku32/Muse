@@ -163,7 +163,7 @@ private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
     }
 }
 
-internal data class CoverTone(val accent:Color, val texture:Bitmap, val light:Boolean)
+internal data class CoverTone(val accent:Color, val texture:Bitmap, val light:Boolean, val solid:Color?=null)
 private val tones = android.util.LruCache<Bitmap,CoverTone>(24)
 
 internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
@@ -176,7 +176,9 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
     src.getPixels(pixels,0,n,0,0,n,n)
 
     // Pool neighbouring hues across the red wraparound. Ignore tiny highlights.
-    val light=isLightCover(pixels)
+    val nearWhite=isLightCover(pixels)
+    val solid=if(cache && !nearWhite) solidLightBackdrop(pixels,n)?.let { Color(it) } else null
+    val light=solid!=null || nearWhite
     val votes=FloatArray(24)
     val bins=IntArray(pixels.size) { -1 }
     val hsv=FloatArray(3)
@@ -230,7 +232,7 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
         val gain=minOf(1.12f,.70f/maxOf(.01f,peak),.54f/maxOf(.01f,.213f*r+.715f*g+.072f*b))
         pixels[i]=android.graphics.Color.rgb((255*r*gain).toInt(),(255*g*gain).toInt(),(255*b*gain).toInt())
     }
-    return CoverTone(accent,Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888),light)
+    return CoverTone(accent,Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888),light,solid)
         .also { if(cache) tones.put(source,it) }
 }
 
@@ -252,7 +254,12 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
     val motion=rememberInfiniteTransition(label="Drift")
     val phase=motion.animateFloat(0f,6.283185f,infiniteRepeatable(tween(16500,easing=LinearEasing)),label="Blur")
     Box(Modifier.fillMaxSize().alpha(opacity).background(Color(0xff191919))) {
-        if(light) {
+        val solid=sourceTone?.solid
+        if(solid!=null) {
+            val lower=lerp(solid,Color.White,.12f)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                0f to solid, .56f to solid, 1f to lerp(lower,hue,.045f))))
+        } else if(light) {
             val paper=lerp(Color(0xfff1f4f6),hue,.075f)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xfffafbfc),paper,lerp(paper,Color.White,.36f)))))
         } else {
@@ -822,7 +829,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 if(mode>0f && !lightCover) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha=sheet.value }.background(Brush.verticalGradient(
-                    listOf(Color.Transparent,Color.Transparent,(if(lightCover) Color.White else Color.Black).copy(.54f),(if(lightCover) Color.White else Color.Black).copy(.82f)))))
+                    listOf(Color.Transparent,Color.Transparent,(staticTone?.solid ?: if(lightCover) Color.White else Color.Black).copy(.54f),(staticTone?.solid ?: if(lightCover) Color.White else Color.Black).copy(.82f)))))
             }
         }
 
