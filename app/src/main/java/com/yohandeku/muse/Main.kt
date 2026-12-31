@@ -12,6 +12,11 @@ import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import kotlinx.coroutines.flow.collectLatest
@@ -959,21 +964,12 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
-        if(navVisible) Row(Modifier.align(Alignment.BottomCenter).width((width*.82f).coerceIn(minOf(width,300.dp),460.dp))
+        if(navVisible) MuseTabs(page,tabs,icons,Modifier.align(Alignment.BottomCenter).width((width*.82f).coerceIn(minOf(width,300.dp),460.dp))
             .offset(y=-bottom-4.dp).graphicsLayer { translationY=(bottom+76.dp).toPx()*(open.value/.24f).coerceIn(0f,1f) }.height(60.dp)
-            .clip(CircleShape).background(Color(0xff212122)).padding(6.dp),
-            verticalAlignment=Alignment.CenterVertically) {
-            icons.forEachIndexed { i,icon ->
-                val active=page==i
-                val weight by animateFloatAsState(if(active) 2f else 1f,tween(220),label="Tab width")
-                Row(Modifier.weight(weight).fillMaxHeight().clip(CircleShape)
-                    .background(if(active) Color.White.copy(.17f) else Color.Transparent)
-                    .clickable { if(i==2) albumKey=null; page=i;query="" },horizontalArrangement=Arrangement.Center,
-                    verticalAlignment=Alignment.CenterVertically) {
-                    Icon(icon,tabs[i],Modifier.size(22.dp),tint=if(active) Color.White else Color.LightGray)
-                    if(active) Text(" "+tabs[i],fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                }
-            }
+            .clip(CircleShape).background(Color(0xff212122)).padding(6.dp)) { i ->
+            if(i==2) albumKey=null
+            page=i
+            query=""
         }
 
         val density=LocalDensity.current.density
@@ -1345,3 +1341,44 @@ private class PanelPosition {
     return panel
 }
 
+
+@Composable
+private fun MuseTabs(page:Int,tabs:List<String>,icons:List<ImageVector>,modifier:Modifier,onTab:(Int)->Unit) {
+    val motion=spring<Float>(dampingRatio=1f,stiffness=540f,visibilityThreshold=.001f)
+    val position=animateFloatAsState(page.toFloat(),motion,label="Selected tab")
+    Row(modifier.drawBehind {
+        val unit=size.width/(tabs.size+1)
+        val index=position.value.coerceIn(0f,tabs.lastIndex.toFloat())
+        val left=if(layoutDirection==LayoutDirection.Rtl) tabs.lastIndex-index else index
+        drawRoundRect(Color.White.copy(.17f),androidx.compose.ui.geometry.Offset(left*unit,0f),
+            androidx.compose.ui.geometry.Size(2*unit,size.height),androidx.compose.ui.geometry.CornerRadius(size.height/2))
+    },verticalAlignment=Alignment.CenterVertically) {
+        icons.forEachIndexed { i,icon ->
+            val active=i==page
+            val emphasis=animateFloatAsState(if(active) 1f else 0f,motion,label="Tab emphasis")
+            val source=remember { MutableInteractionSource() }
+            val pressed by source.collectIsPressedAsState()
+            val scale=animateFloatAsState(if(pressed) .90f else 1f,
+                spring(dampingRatio=.78f,stiffness=950f),label="Tab press")
+            Row(Modifier.weight(1f+emphasis.value.coerceIn(0f,1f)).fillMaxHeight()
+                .semantics { selected=active }
+                .clickable(interactionSource=source,indication=null,role=androidx.compose.ui.semantics.Role.Tab) { onTab(i) },
+                horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
+                Icon(icon,tabs[i],Modifier.size(22.dp).graphicsLayer {
+                    scaleX=scale.value
+                    scaleY=scale.value
+                },tint=lerp(Color.LightGray,Color.White,emphasis.value))
+                if(emphasis.value>.001f) {
+                    Text(" "+tabs[i],Modifier.clearAndSetSemantics {}.graphicsLayer {
+                        alpha=((emphasis.value-.25f)/.75f).coerceIn(0f,1f)
+                    }.clipToBounds().layout { measurable,constraints ->
+                        val label=measurable.measure(constraints.copy(maxWidth=Constraints.Infinity))
+                        layout((label.width*emphasis.value).toInt().coerceIn(0,minOf(label.width,constraints.maxWidth)),label.height) {
+                            label.placeRelative(0,0)
+                        }
+                    },fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
