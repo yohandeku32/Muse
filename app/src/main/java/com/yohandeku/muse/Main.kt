@@ -162,11 +162,11 @@ private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
     }
 }
 
-private data class CoverTone(val accent:Color, val texture:Bitmap)
+internal data class CoverTone(val accent:Color, val texture:Bitmap)
 private val tones = android.util.LruCache<Bitmap,CoverTone>(24)
 
-private fun analyzeCover(source:Bitmap):CoverTone {
-    tones.get(source)?.let { return it }
+internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
+    if(cache) tones.get(source)?.let { return it }
     val n=40
     val readable=if(source.config==Bitmap.Config.HARDWARE)
         source.copy(Bitmap.Config.ARGB_8888,false) ?: source else source
@@ -227,7 +227,7 @@ private fun analyzeCover(source:Bitmap):CoverTone {
         pixels[i]=android.graphics.Color.rgb((255*r*gain).toInt(),(255*g*gain).toInt(),(255*b*gain).toInt())
     }
     return CoverTone(accent,Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888))
-        .also { tones.put(source,it) }
+        .also { if(cache) tones.put(source,it) }
 }
 
 @Composable private fun coverTone(song:Song):CoverTone? {
@@ -239,18 +239,21 @@ private fun analyzeCover(source:Bitmap):CoverTone {
     }
 }
 
-@Composable fun Glow(song:Song,opacity:Float) {
-    val texture=coverTone(song)?.texture
+@Composable private fun Glow(song:Song,opacity:Float,live:CoverTone?) {
+    val base=coverTone(song)?.texture
+    val texture=live?.texture ?: base
     val motion=rememberInfiniteTransition(label="Drift")
     val phase=motion.animateFloat(0f,6.283185f,infiniteRepeatable(tween(16500,easing=LinearEasing)),label="Blur")
     Box(Modifier.fillMaxSize().alpha(opacity).background(Color(0xff191919))) {
-        if(texture!=null) Image(texture.asImageBitmap(),null,Modifier.fillMaxSize().graphicsLayer {
+        Crossfade(texture,animationSpec=tween(480),label="Motion blur") { frame ->
+        if(frame!=null) Image(frame.asImageBitmap(),null,Modifier.fillMaxSize().graphicsLayer {
             val angle=phase.value
             scaleX=1.48f;scaleY=1.46f
             translationX=size.width*.15f*kotlin.math.sin(angle)
             translationY=size.height*.16f*kotlin.math.cos(angle)
             rotationZ=5f*kotlin.math.sin(angle)
         },contentScale=ContentScale.FillBounds)
+        }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color.Black.copy(.40f),.26f to Color.Black.copy(.12f),
             .43f to Color.Black.copy(.50f),1f to Color.Black.copy(.75f))))
@@ -425,12 +428,20 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         }.onFailure { android.widget.Toast.makeText(context,"Video tidak bisa dibuka",0).show() }
     }
     fun star() { prefs.edit().putBoolean(id,!favorite).apply(); revision++ }
+    var skipJob by remember(p) { mutableStateOf<Job?>(null) }
+    var skipIndex by remember(p) { mutableIntStateOf(-1) }
+    var lastSkip by remember(p) { mutableLongStateOf(-500L) }
+    fun cancelSkip() {
+        skipJob?.cancel()
+        skipIndex=-1
+    }
     fun toggle() {
+        cancelSkip()
         // Apply the first tap immediately. Collapse bursts without losing the final intent.
         val now=SystemClock.uptimeMillis()
-        val wait=taps.tap(now,p.wantsPlayback())
+        val wait=taps.tap(now,showPause)
         showPause=taps.target
-        if(wait==0L || pendingTap?.isActive!=true) {
+        run {
             pendingTap?.cancel()
             pendingTap=scope.launch(start=CoroutineStart.UNDISPATCHED) {
                 if(wait>0) delay(wait)
@@ -442,22 +453,42 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     PlaybackAction.PAUSE -> p.pause()
                     PlaybackAction.NONE -> Unit
                 }
-                showPause=p.wantsPlayback()
+                showPause=target
             }
         }
     }
     fun select(i:Int) {
         if(i in queue.indices) {
+            cancelSkip()
+            pendingTap?.cancel()
+            taps.reset()
             p.seekToDefaultPosition(i)
             if(p.playbackState==Player.STATE_IDLE) p.prepare()
             p.play()
         }
     }
     fun move(step:Int) {
-        val dest = p.currentMediaItemIndex+step
-        if(dest in queue.indices) select(dest)
-        else if(step<0) p.seekTo(0)
-        else if(repeat==Player.REPEAT_MODE_ALL) select(0)
+        val dest=skipTarget(if(skipIndex>=0) skipIndex else p.currentMediaItemIndex,
+            step,queue.size,repeat==Player.REPEAT_MODE_ALL)
+        if(dest<0) {
+            if(step<0) p.seekTo(0)
+            return
+        }
+        pendingTap?.cancel()
+        taps.reset()
+        skipJob?.cancel()
+        val now=SystemClock.uptimeMillis()
+        val fast=now-lastSkip<140L
+        lastSkip=now
+        if(!fast) select(dest) else {
+            skipIndex=dest
+            skipJob=scope.launch {
+                delay(105)
+                skipIndex=-1
+                skipJob=null
+                select(dest)
+            }
+        }
     }
     DisposableEffect(p) {
         val map = library.associateBy { it.uri.toString() }
@@ -466,7 +497,8 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         else p.setMediaItems(queue.map { it.item() })
         val listener = object:Player.Listener {
             override fun onEvents(player:Player,events:Player.Events) {
-                if(!taps.pending) showPause=p.wantsPlayback()
+                if(!taps.pending && (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
+                    events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))) showPause=p.wantsPlayback()
             }
             override fun onIsPlayingChanged(isPlaying:Boolean) { playing=isPlaying }
             override fun onMediaItemTransition(item:MediaItem?,reason:Int) {
@@ -483,7 +515,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         }
         index=p.currentMediaItemIndex.coerceIn(queue.indices)
         p.addListener(listener)
-        onDispose { pendingTap?.cancel(); p.removeListener(listener) }
+        onDispose { cancelSkip(); pendingTap?.cancel(); p.removeListener(listener) }
     }
     // Playback drives button skips immediately. Only an actual drag can seek from the pager.
     var userPaging by remember { mutableStateOf(false) }
@@ -519,7 +551,9 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         when { options->options=false;up->up=false;expanded->expanded=false;else->query="" }
     }
     val playIcon = if(showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
-    val accent by animateColorAsState(coverTone(song)?.accent ?: Color(0xff666666),tween(420))
+    var movingTone by remember(id,video,online,full) { mutableStateOf<CoverTone?>(null) }
+    val staticTone=coverTone(song)
+    val accent by animateColorAsState(movingTone?.accent ?: staticTone?.accent ?: Color(0xff666666),tween(420))
     val tint=lerp(accent,Color.White,.74f)
     val dark=lerp(accent,Color.Black,.76f)
     var history by remember { mutableStateOf(prefs.getString("recent","").orEmpty().split("|")) }
@@ -534,16 +568,8 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val songs=library.associateBy { it.uri.toString() }
         history.mapNotNull { songs[it] }
     }
-    val open = remember { Animatable(0f) }
-    val sheet = remember { Animatable(0f) }
-    var openRelease by remember { mutableIntStateOf(0) }
-    var queueRelease by remember { mutableIntStateOf(0) }
-    LaunchedEffect(expanded,openRelease) {
-        open.animateTo(if(expanded) 1f else 0f,spring(dampingRatio=1f,stiffness=380f))
-    }
-    LaunchedEffect(up,queueRelease) {
-        sheet.animateTo(if(up) 1f else 0f,tween(330))
-    }
+    val open=rememberPanel(expanded)
+    val sheet=rememberPanel(up && expanded)
     val tabs=listOf("Home","Songs","Albums","Artists","Search")
     val icons=listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
         Icons.Rounded.Person,Icons.Rounded.Search)
@@ -563,10 +589,13 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val top=WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
         val bottom=WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
         val f=open.value.coerceIn(0f,1f)
-        val q=sheet.value
+        val q=sheet.value*f
         val miniY=height-bottom-148.dp
         fun startTrack(i:Int) {
             if(i !in shown.indices) return
+            pendingTap?.cancel()
+            taps.reset()
+            cancelSkip()
             if(queue!=shown) {
                 queue=shown
                 index=i
@@ -679,11 +708,11 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             }
         }
 
+        val density=LocalDensity.current.density
         val slide = Modifier.draggable(rememberDraggableState { delta ->
-            scope.launch { open.snapTo((open.value-delta/h).coerceIn(0f,1f)) }
-        }, Orientation.Vertical,enabled=!up,onDragStopped={ v ->
-            expanded=if(kotlin.math.abs(v)>450) v<0 else open.value>.5f
-            openRelease++
+            open.drag(delta,(h*.80f).coerceAtLeast(1f))
+        }, Orientation.Vertical,enabled=!up && sheet.value==0f,onDragStopped={ v ->
+            expanded=open.release(v/density)
         })
         if(f<1f) Row(Modifier.offset(10.dp,miniY-76.dp*f).width(width-20.dp).height(72.dp)
             .alpha((1f-f*2f).coerceAtLeast(0f)).clip(CircleShape)
@@ -718,8 +747,8 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             val offset=pager.currentPageOffsetFraction
             val other=(current+if(offset>0) 1 else -1).coerceIn(queue.indices)
             val low=minOf(current,other)
-            Glow(queue[low],1f)
-            if(other!=current) Glow(queue[maxOf(current,other)],(current+offset-low).coerceIn(0f,1f))
+            Glow(queue[low],1f,if(low==index) movingTone else null)
+            if(other!=current) Glow(queue[maxOf(current,other)],(current+offset-low).coerceIn(0f,1f),if(maxOf(current,other)==index) movingTone else null)
 
         }
         val panelH=height*.57f
@@ -738,7 +767,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         else HorizontalPager(pager,Modifier.offset(y=y).fillMaxWidth().height(size+(height-bar-234.dp-width)*mode*f).then(slide),
             contentPadding=PaddingValues(start=x,end=(width-x-size).coerceAtLeast(0.dp)),
             pageSpacing=if(f<1f) width else maxOf(22.dp,x+2.dp),
-            userScrollEnabled=expanded && !up,beyondViewportPageCount=1) { i ->
+            userScrollEnabled=expanded && !up && f==1f && q==0f,beyondViewportPageCount=1) { i ->
             val s=queue.getOrNull(i) ?: return@HorizontalPager
             Box(Modifier.fillMaxSize().then(if(mode>0 || q>0) Modifier
                 .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
@@ -759,7 +788,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 } }) {
                 Art(s,Modifier.fillMaxSize(),true)
                 if(s==song && f==1f && (video!=null || (full && online))) {
-                    key(id,video) { MotionArt(song,video) }
+                    key(id,video) { MotionArt(song,video) { movingTone=it } }
                 }
                 if(mode>0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
@@ -769,7 +798,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         }
 
         if(f>0f) {
-            Box(Modifier.offset(y=controlsY+(1-f)*200.dp-12.dp*(1-q)).fillMaxWidth().padding(horizontal=22.dp).alpha(f)) {
+            Box(Modifier.offset(y=controlsY+(1-f)*200.dp-12.dp*(1-q)).fillMaxWidth().padding(horizontal=22.dp).alpha(queueVisibility(f))) {
                 // One row follows the drag all the way into the compact header.
                 val t = q*q*(3f-2f*q)
                 val reserve = (t / .72f).coerceIn(0f,1f)
@@ -810,13 +839,13 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
             }
             val queueTravel=with(LocalDensity.current) { (panelH-bar).toPx().coerceAtLeast(1f) }
             val dragQueue=Modifier.draggable(rememberDraggableState { delta ->
-                scope.launch(start=CoroutineStart.UNDISPATCHED) { sheet.snapTo((sheet.value-delta/queueTravel).coerceIn(0f,1f)) }
+                sheet.drag(delta,queueTravel)
             },Orientation.Vertical,onDragStopped={ v ->
-                up=if(kotlin.math.abs(v)>450) v<0 else sheet.value>.45f
-                queueRelease++
+                up=sheet.release(v/density)
             })
             Column(Modifier.offset(y=height-(bar+(panelH-bar)*q)*f).fillMaxWidth()
-                .height(panelH)
+                .height(bar+(panelH-bar)*q).clipToBounds()
+                .graphicsLayer { alpha=queueVisibility(f) }
                 .padding(start=22.dp,end=22.dp,bottom=bottom)) {
                 Column(Modifier.fillMaxWidth().then(dragQueue).clickable { up=!up }) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
@@ -826,13 +855,13 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                         Column(Modifier.weight(1f).padding(end=12.dp)) {
                             Text("Up Next",fontSize=13.sp,color=tint)
                             Text(if(q>.5f) "${queue.size-index-1} lagu" else next?.title ?: "Akhir antrean",
-                                maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
+                                modifier=Modifier.alpha((kotlin.math.abs(q-.5f)*5f).coerceIn(0f,1f)),maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
                         }
-                        Action(Icons.Rounded.Add,"Pilih lagu") { up=false;expanded=false;page=3 }
+                        Action(Icons.Rounded.Add,"Pilih lagu") { up=false;expanded=false;page=1 }
                         Action(Icons.Rounded.QueueMusic,"Antrean") { up=!up }
                     }
                 }
-                if(q>0f) LazyColumn(Modifier.padding(top=14.dp)) {
+                if(q>.22f) LazyColumn(Modifier.weight(1f).clipToBounds().graphicsLayer { alpha=queueVisibility(q) }.padding(top=14.dp)) {
                     items((queue.size-index-1).coerceAtLeast(0)) { j ->
                         val s=queue[index+1+j]
                         Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable { select(index+1+j) },
@@ -869,7 +898,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                     Text(listOf("Repeat off","Repeat one","Repeat all")[repeat])
                 }
             }
-            fun closeTo(search:String) { query=search;page=4;expanded=false;options=false }
+            fun closeTo(search:String) { query=search;page=4;up=false;expanded=false;options=false }
             listOf("Lihat album" to { closeTo(song.album) },
                 "Lihat artis" to { closeTo(song.artist) },
                 (if(full) "Ambient" else "Immersive") to {
@@ -890,3 +919,35 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
     }
 }
 
+
+private class PanelPosition {
+    var value by mutableFloatStateOf(0f)
+    var dragging by mutableStateOf(false)
+    var revision by mutableIntStateOf(0)
+    fun drag(delta:Float,travel:Float) {
+        dragging=true
+        // Keep the gesture owner mounted until pointer release.
+        if((value==1f && delta<0f) || (value==0f && delta>0f)) return
+        value=(value-delta/travel).coerceIn(.0001f,.9999f)
+    }
+    fun release(speed:Float):Boolean {
+        dragging=false
+        revision++
+        return settleOpen(value,speed)
+    }
+}
+
+@Composable private fun rememberPanel(target:Boolean):PanelPosition {
+    val panel=remember { PanelPosition() }
+    val generation=panel.revision
+    LaunchedEffect(target,generation,panel.dragging) {
+        if(!panel.dragging) {
+            val end=if(target) 1f else 0f
+            if(panel.value!=end) animate(panel.value,end,animationSpec=spring<Float>(
+                dampingRatio=1f,stiffness=440f,visibilityThreshold=.0005f)) { position,_ ->
+                if(!panel.dragging && panel.revision==generation) panel.value=position.coerceIn(0f,1f)
+            }
+        }
+    }
+    return panel
+}

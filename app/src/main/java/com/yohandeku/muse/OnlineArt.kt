@@ -9,11 +9,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.*
+import android.view.PixelCopy
+import android.graphics.Bitmap
+import kotlin.coroutines.resume
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun MotionArt(song: Song, local: String?) {
+internal fun MotionArt(song: Song, local: String?, onTone:(CoverTone?)->Unit) {
     val context = LocalContext.current.applicationContext
     var foreground by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
@@ -22,7 +25,7 @@ internal fun MotionArt(song: Song, local: String?) {
     }
     if (!foreground) return
     if(local!=null) {
-        ArtworkLoop(local,false)
+        ArtworkLoop(local,false,onTone)
         return
     }
     val url by produceState<String?>(null,song) {
@@ -33,12 +36,12 @@ internal fun MotionArt(song: Song, local: String?) {
         } catch(e:CancellationException) { throw e }
         catch(_:Exception) { value=null }
     }
-    url?.let { ArtworkLoop(it,true) }
+    url?.let { ArtworkLoop(it,true,onTone) }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun ArtworkLoop(stream:String, remote:Boolean) { 
+private fun ArtworkLoop(stream:String, remote:Boolean, onTone:(CoverTone?)->Unit) { 
     val context=LocalContext.current.applicationContext
     val player=remember(stream) {
         val builder=ExoPlayer.Builder(context)
@@ -71,6 +74,23 @@ private fun ArtworkLoop(stream:String, remote:Boolean) {
         player.prepare()
         onDispose { player.release() }
     }
+    var texture by remember { mutableStateOf<TextureView?>(null) }
+    val publish by rememberUpdatedState(onTone)
+    DisposableEffect(player,ready) { onDispose { publish(null) } }
+    LaunchedEffect(ready,texture) {
+        val view=texture ?: return@LaunchedEffect
+        if(!ready) return@LaunchedEffect
+        delay(120)
+        while(isActive) {
+            val frame=view.sampleArtwork()
+            if(frame!=null) {
+                val tone=withContext(Dispatchers.Default) { analyzeCover(frame,cache=false) }
+                ensureActive()
+                publish(tone)
+            }
+            delay(720)
+        }
+    }
     val matrix=remember { android.graphics.Matrix() }
     fun crop(view:TextureView, aspect:Float) {
         if(view.width<=0 || view.height<=0 || aspect<=0f) return
@@ -83,6 +103,7 @@ private fun ArtworkLoop(stream:String, remote:Boolean) {
         TextureView(ctx).apply {
             addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> crop(this,ratio) }
             alpha=0f
+            texture=this
             player.setVideoTextureView(this)
         }
     },modifier=Modifier.fillMaxSize(),update={ view ->
@@ -93,4 +114,22 @@ private fun ArtworkLoop(stream:String, remote:Boolean) {
         if(ready && view.alpha==0f) view.animate().alpha(1f).setDuration(240).start()
         if(!ready) { view.animate().cancel();view.alpha=0f }
     })
+}
+
+// Copy asynchronously from the decoder surface; never read a full-size bitmap on the UI thread.
+private suspend fun TextureView.sampleArtwork():Bitmap? {
+    val input=surfaceTexture ?: return null
+    val surface=android.view.Surface(input)
+    val bitmap=Bitmap.createBitmap(40,40,Bitmap.Config.ARGB_8888)
+    return suspendCancellableCoroutine { continuation ->
+        try {
+            PixelCopy.request(surface,bitmap,{ result ->
+                surface.release()
+                if(continuation.isActive) continuation.resume(if(result==PixelCopy.SUCCESS) bitmap else null)
+            },android.os.Handler(android.os.Looper.getMainLooper()))
+        } catch(_:IllegalArgumentException) {
+            surface.release()
+            continuation.resume(null)
+        }
+    }
 }
