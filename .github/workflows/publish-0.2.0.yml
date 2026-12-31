@@ -1,0 +1,37 @@
+name: Publish Muse 0.2.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.2.0.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify build and publish existing APK
+        run: |
+          set -eu
+          source_sha=434a52406ccadf63027b7de6b190dcffb3fbbcf5
+          gh api repos/$GH_REPO/actions/runs/52877964354 --jq '.head_sha + " " + .conclusion' | grep -Fx "$source_sha success"
+          gh api repos/$GH_REPO/actions/artifacts/18293323199/zip > build.zip
+          echo '299af00cc6bd1ea6d27edb3326a7d27c3129aad6132bdbe18608e677b23cab76  build.zip' | sha256sum -c -
+          unzip -p build.zip app-debug.apk > Muse-v0.2.0.apk
+          apk=Muse-v0.2.0.apk
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify "$apk"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          gh release download v0.1.0 -p Muse-v0.1.0.apk
+          "$signer" verify --print-certs Muse-v0.1.0.apk | grep 'certificate SHA-256' > old
+          "$signer" verify --print-certs "$apk" | grep 'certificate SHA-256' > new
+          if cmp -s old new; then echo SAME_SIGNER; else echo DIFFERENT_SIGNER; fi
+          gh api repos/$GH_REPO/actions/artifacts/18292784712/zip > Muse-screenshots.zip
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create v0.2.0 "$apk" "$apk.sha256" Muse-screenshots.zip --target "${{ github.sha }}" --title "Muse v0.2.0" --notes "Android-style wavy progress, animated blur, Ambient and Immersive (tap the cover), new Home, history and icon. Android 10+, debug signed. Tested on an Android 14 emulator. Back up your preferences before switching debug builds."
+          gh release download v0.2.0 -p "$apk" -D verify
+          cmp "$apk" "verify/$apk"
+          gh release view v0.2.0 --json assets,url
