@@ -162,12 +162,47 @@ private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
     }
 }
 
-// Blur once per cover, then animate the texture on the render layer.
-private fun blurred(source:Bitmap):Bitmap {
+private data class CoverTone(val accent:Color, val texture:Bitmap)
+private val tones = android.util.LruCache<Bitmap,CoverTone>(24)
+
+private fun analyzeCover(source:Bitmap):CoverTone {
+    tones.get(source)?.let { return it }
     val n=40
-    val src=Bitmap.createScaledBitmap(source,n,n,true)
+    val readable=if(source.config==Bitmap.Config.HARDWARE)
+        source.copy(Bitmap.Config.ARGB_8888,false) ?: source else source
+    val src=Bitmap.createScaledBitmap(readable,n,n,true)
     var pixels=IntArray(n*n)
     src.getPixels(pixels,0,n,0,0,n,n)
+
+    // Pool neighbouring hues across the red wraparound. Ignore tiny highlights.
+    val votes=FloatArray(24)
+    val bins=IntArray(pixels.size) { -1 }
+    val hsv=FloatArray(3)
+    var colorful=0
+    for(i in pixels.indices) {
+        val c=pixels[i]
+        if((c ushr 24)<128) { pixels[i]=0xff202020.toInt(); continue }
+        android.graphics.Color.colorToHSV(c,hsv)
+        val chroma=hsv[1]*hsv[2]
+        if(chroma<.075f) continue
+        val bin=(hsv[0]/15f).toInt()%24
+        bins[i]=bin
+        votes[bin]+=1f+chroma*.45f
+        colorful++
+    }
+    val best=votes.indices.maxBy { votes[it]+.65f*(votes[(it+23)%24]+votes[(it+1)%24]) }
+    val neutral=colorful < pixels.size/12
+    var red=0; var green=0; var blue=0; var count=0
+    for(i in pixels.indices) {
+        val distance=kotlin.math.abs(bins[i]-best)
+        if(!neutral && (bins[i]<0 || distance in 2..22)) continue
+        val c=pixels[i]
+        red+=c shr 16 and 255
+        green+=c shr 8 and 255
+        blue+=c and 255
+        count++
+    }
+    val accent=Color(red/count,green/count,blue/count)
     repeat(6) { pass ->
         pixels=IntArray(n*n) { pos ->
             var r=0; var g=0; var b=0
@@ -180,30 +215,45 @@ private fun blurred(source:Bitmap):Bitmap {
             android.graphics.Color.rgb(r/7,g/7,b/7)
         }
     }
-    return Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888)
+    // Retain local shades, soften competing hues and compress bright regions.
+    for(i in pixels.indices) {
+        val local=Color(pixels[i])
+        val blend=if(neutral) .14f else .24f
+        val r=local.red*(1f-blend)+accent.red*blend
+        val g=local.green*(1f-blend)+accent.green*blend
+        val b=local.blue*(1f-blend)+accent.blue*blend
+        val peak=maxOf(r,g,b)
+        val gain=minOf(1.12f,.70f/maxOf(.01f,peak),.54f/maxOf(.01f,.213f*r+.715f*g+.072f*b))
+        pixels[i]=android.graphics.Color.rgb((255*r*gain).toInt(),(255*g*gain).toInt(),(255*b*gain).toInt())
+    }
+    return CoverTone(accent,Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888))
+        .also { tones.put(source,it) }
+}
+
+@Composable private fun coverTone(song:Song):CoverTone? {
+    val bitmap=cover(song,160) ?: return null
+    return key(bitmap) {
+        produceState(tones.get(bitmap)) {
+            if(value==null) value=withContext(Dispatchers.Default) { analyzeCover(bitmap) }
+        }.value
+    }
 }
 
 @Composable fun Glow(song:Song,opacity:Float) {
-    val b=cover(song,160)
-    val texture=produceState<Bitmap?>(null,b) {
-        if(b!=null) value=withContext(Dispatchers.Default) { blurred(b) }
-    }.value
+    val texture=coverTone(song)?.texture
     val motion=rememberInfiniteTransition(label="Drift")
     val phase=motion.animateFloat(0f,6.283185f,infiniteRepeatable(tween(16500,easing=LinearEasing)),label="Blur")
-    Box(Modifier.fillMaxSize().alpha(opacity).background(Color(0xff142957))) {
+    Box(Modifier.fillMaxSize().alpha(opacity).background(Color(0xff191919))) {
         if(texture!=null) Image(texture.asImageBitmap(),null,Modifier.fillMaxSize().graphicsLayer {
             val angle=phase.value
             scaleX=1.48f;scaleY=1.46f
             translationX=size.width*.15f*kotlin.math.sin(angle)
             translationY=size.height*.16f*kotlin.math.cos(angle)
             rotationZ=5f*kotlin.math.sin(angle)
-        },contentScale=ContentScale.FillBounds,
-        colorFilter=ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
-            1.65f,-.16f,-.16f,0f,0f, -.16f,1.65f,-.16f,0f,0f,
-            -.16f,-.16f,1.65f,0f,0f, 0f,0f,0f,1f,0f))))
+        },contentScale=ContentScale.FillBounds)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(.53f),.31f to Color.Black.copy(.08f),
-            .56f to Color.Black.copy(.53f),1f to Color.Black.copy(.87f))))
+            0f to Color.Black.copy(.40f),.26f to Color.Black.copy(.12f),
+            .43f to Color.Black.copy(.50f),1f to Color.Black.copy(.75f))))
     }
 }
 
@@ -419,13 +469,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         when { options->options=false;up->up=false;expanded->expanded=false;else->query="" }
     }
     val playIcon = if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
-    val art = cover(song,160)
-    val accent by animateColorAsState(remember(art) {
-        val sample=art?.let { Bitmap.createScaledBitmap(it,8,8,true) }
-        val vivid=(0..63).map { i->sample?.let { Color(it.getPixel(i%8,i/8)) } ?: Color(0xff336dff) }
-            .maxBy { c -> maxOf(c.red,c.green,c.blue)-minOf(c.red,c.green,c.blue) }
-        vivid
-    }, tween(500))
+    val accent by animateColorAsState(coverTone(song)?.accent ?: Color(0xff666666),tween(420))
     val tint=lerp(accent,Color.White,.74f)
     val dark=lerp(accent,Color.Black,.76f)
     var history by remember { mutableStateOf(prefs.getString("recent","").orEmpty().split("|")) }
@@ -471,7 +515,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         val miniY=height-navHeight-68.dp
         if(f<1f) {
             Box(Modifier.fillMaxSize().background(Brush.radialGradient(
-                listOf(lerp(dark,Color(0xff074ba9),.45f),Color.Transparent),
+                listOf(lerp(dark,accent,.25f),Color.Transparent),
                 center=androidx.compose.ui.geometry.Offset(constraints.maxWidth*.67f,0f),
                 radius=constraints.maxWidth*.86f)))
         }
@@ -529,7 +573,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 }
             }
             Spacer(Modifier.height(78.dp))
-            Row(Modifier.fillMaxWidth().height(60.dp).clip(CircleShape).background(Color(0xff121d30)),
+            Row(Modifier.fillMaxWidth().height(60.dp).clip(CircleShape).background(lerp(dark,Color.White,.06f)),
                 Arrangement.SpaceEvenly,Alignment.CenterVertically) {
                 icons.forEachIndexed { i,icon ->
                     Row(Modifier.clip(CircleShape).background(if(page==i) Color.White.copy(.15f) else Color.Transparent)
@@ -611,11 +655,6 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
         }
 
         if(f>0f) {
-            IconButton(onClick={ if(up) up=false else expanded=false },
-                modifier=Modifier.align(Alignment.TopCenter).padding(top=top).alpha(f).then(slide)) {
-                Icon(Icons.Rounded.KeyboardArrowDown,if(up) "Tutup antrean" else "Mini player",
-                    Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(.24f)),tint=Color.White)
-            }
             Box(Modifier.offset(y=controlsY+(1-f)*200.dp-12.dp*(1-q)).fillMaxWidth().padding(horizontal=22.dp).alpha(f)) {
                 // One row follows the drag all the way into the compact header.
                 val t = q*q*(3f-2f*q)
@@ -669,8 +708,7 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                         .size(34.dp,5.dp).clip(CircleShape).background(tint.copy(.5f)))
                     val next=queue.getOrNull(index+1)
                     Row(verticalAlignment=Alignment.CenterVertically) {
-                        if(next!=null && q<.5f) Art(next,Modifier.size(39.dp).clip(RoundedCornerShape(8.dp)))
-                        Column(Modifier.weight(1f).padding(horizontal=10.dp)) {
+                        Column(Modifier.weight(1f).padding(end=12.dp)) {
                             Text("Up Next",fontSize=13.sp,color=tint)
                             Text(if(q>.5f) "${queue.size-index-1} lagu" else next?.title ?: "Akhir antrean",
                                 maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
@@ -682,10 +720,11 @@ fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
                 if(q>0f) LazyColumn(Modifier.padding(top=14.dp)) {
                     items((queue.size-index-1).coerceAtLeast(0)) { j ->
                         val s=queue[index+1+j]
-                        Row(Modifier.fillMaxWidth().clickable { select(index+1+j) }.padding(vertical=5.dp),
+                        Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable { select(index+1+j) },
                             verticalAlignment=Alignment.CenterVertically) {
-                            Art(s,Modifier.size(47.dp).clip(RoundedCornerShape(8.dp)))
-                            Info(s,Modifier.weight(1f).padding(horizontal=10.dp),true)
+                            Text(s.title,Modifier.weight(1f).padding(end=12.dp),fontSize=16.sp,
+                                maxLines=1,overflow=TextOverflow.Ellipsis)
+                            if(j==0) Spacer(Modifier.width(48.dp))
                             if(j>0) Action(Icons.Rounded.ArrowUpward,"Naik") {
                                 val k=index+1+j
                                 queue=queue.toMutableList().apply { add(k-1,removeAt(k)) }
