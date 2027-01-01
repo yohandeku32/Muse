@@ -6,6 +6,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackTapsTest {
+    @Test fun mediaStoreRetryOnlyForMissingFiles() {
+        var attempts=0
+        fun retry():Long { attempts++; return 123L }
+        assertEquals(5L,openLocalAudio({5L},::retry))
+        assertEquals(123L,openLocalAudio({ throw java.io.IOException(java.io.FileNotFoundException()) },::retry))
+        for(failure in listOf(java.io.IOException("other"),java.io.IOException(SecurityException()))) {
+            assertSame(failure,runCatching { openLocalAudio({throw failure},::retry) }.exceptionOrNull())
+        }
+        assertEquals(1,attempts)
+    }
+
+    @Test fun unresolvedMediaStoreRowPreservesOriginalError() {
+        val failure=java.io.FileNotFoundException()
+        assertSame(failure,runCatching { openLocalAudio({throw failure},{null}) }.exceptionOrNull())
+        var attempts=0
+        val result=runCatching { openLocalAudio({throw failure},{ attempts++; throw failure }) }
+        assertSame(failure,result.exceptionOrNull())
+        assertEquals(1,attempts)
+    }
+
     @Test fun transientOutputErrorsRetryOnceOnlyWhileRequested() {
         for(code in listOf(PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
             PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
