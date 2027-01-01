@@ -1491,7 +1491,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             .then(slide)
             .graphicsLayer {
                 translationY=-76.dp.toPx()*open.value
-                alpha=(1f-open.value*2f).coerceIn(0f,1f)
+                alpha=(1f-open.value/.24f).coerceIn(0f,1f)
             }.clip(CircleShape)
             .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark)))
             .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
