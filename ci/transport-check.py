@@ -86,3 +86,40 @@ assert "No events" in " ".join(labels(dump()))
 tap("Close")
 wait_for("Sort songs")
 print("Playback log copy, refresh, clear passed")
+
+# Change the filesystem without sending a media scan broadcast.
+def sync_songs(expected,removed):
+    tap("Settings")
+    tap("Scan again")
+    wait_for(expected,45)
+    names=labels(dump())
+    assert removed not in names,(removed,names)
+    print("Scanner OK",expected,removed,flush=True)
+
+folder="/sdcard/Music/MuseScanner"
+shell("mkdir -p "+folder)
+src=folder+"/new.mp3"
+fixture("added.mp3","Added fixture","Scanner","Test",1)
+sp.check_call(["adb","push","added.mp3",src])
+sync_songs("Added fixture","Changed fixture")
+time.sleep(2)
+fixture("added.mp3","Changed fixture","Scanner","Test",1)
+sp.check_call(["adb","push","added.mp3",src])
+sync_songs("Changed fixture","Added fixture")
+shell("mkdir -p /sdcard/Music/Moved; mv "+src+" /sdcard/Music/Moved/new.mp3")
+sync_songs("Changed fixture","Added fixture")
+time.sleep(2)
+tap("Changed fixture")
+wait_for("Options")
+time.sleep(1)
+assert elapsed()>0
+shell("input keyevent 4")
+wait_for("Sort songs")
+shell("rm /sdcard/Music/Moved/new.mp3")
+tap("Settings")
+tap("Scan again")
+for attempt in range(12):
+    if "Changed fixture" not in labels(dump()): break
+    time.sleep(.5)
+else: raise AssertionError("Deleted song still visible")
+print("Scanner OK moved playback and deletion",flush=True)
