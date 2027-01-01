@@ -1204,31 +1204,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
         }
     }
-    if(selected!=null || showLists) {
-        val chosen=selected
-        val uri=chosen?.uri?.toString().orEmpty()
-        val liked=remember(uri,revision) { prefs.getBoolean(uri,false) }
-        SongMenu(chosen,lists,liked,dismiss={selected=null;showLists=false},
-            star={prefs.edit().putBoolean(uri,!liked).apply();revision++},
-            enqueue={next ->
-                if(chosen!=null && p.isConnected && p.mediaItemCount==queue.size) {
-                    cancelSkip()
-                    val pos=if(next) p.currentMediaItemIndex+1 else queue.size
-                    val updated=queue.toMutableList()
-                    updated.add(pos,chosen)
-                    p.addMediaItem(pos,chosen.item())
-                    queue=updated
-                    android.widget.Toast.makeText(context,if(next) "Playing next" else "Added to end of queue",0).show()
-                } else android.widget.Toast.makeText(context,"Queue isn’t ready yet",0).show()
-            },
-            browse={when {
-                it.field=="added" -> revision++
-                it.field=="album" && chosen!=null -> showAlbum(chosen)
-                it.field=="artist" -> { artistKey=artistId(it.title);query="";page=3 }
-                else -> filter=it
-            }},
-            radio={
-                if(chosen!=null) scope.launch {
+    fun startRadio(chosen:Song) {
+                scope.launch {
                     val mix=withContext(Dispatchers.Default) {
                         listOf(chosen)+library.filterNot { it.uri==chosen.uri }.shuffled()
                             .sortedByDescending { it.artist==chosen.artist || it.album==chosen.album }.take(49)
@@ -1245,43 +1222,113 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         expanded=true
                     }
                 }
+
+    }
+    var initialPanel by remember { mutableStateOf("main") }
+    if(selected!=null || showLists) {
+        val chosen=selected
+        val uri=chosen?.uri?.toString().orEmpty()
+        val liked=remember(uri,revision) { prefs.getBoolean(uri,false) }
+        SongMenu(chosen,lists,liked,dismiss={selected=null;showLists=false;initialPanel="main"},
+            star={prefs.edit().putBoolean(uri,!liked).apply();revision++},
+            enqueue={next ->
+                if(chosen!=null && p.isConnected && p.mediaItemCount==queue.size) {
+                    cancelSkip()
+                    val pos=if(next) p.currentMediaItemIndex+1 else queue.size
+                    val updated=queue.toMutableList()
+                    updated.add(pos,chosen)
+                    p.addMediaItem(pos,chosen.item())
+                    queue=updated
+                    android.widget.Toast.makeText(context,if(next) "Playing next" else "Added to end of queue",0).show()
+                } else android.widget.Toast.makeText(context,"Queue isn’t ready yet",0).show()
             },
+            browse={if(initialPanel!="main") { up=false;expanded=false };when {
+                it.field=="added" -> revision++
+                it.field=="album" && chosen!=null -> showAlbum(chosen)
+                it.field=="artist" -> { artistKey=artistId(it.title);query="";page=3 }
+                else -> filter=it
+            }},
+            radio={chosen?.let { startRadio(it) }},
+            initialPanel=initialPanel,
             artwork={target=uri;pick.launch(arrayOf("video/*"))})
     }
-    if(options) ModalBottomSheet({options=false},contentColor=Color.White,containerColor=dark,
+    if(options) ModalBottomSheet({options=false},contentColor=Color.White,containerColor=Color.Transparent,
+        dragHandle=null,shape=RectangleShape,scrimColor=Color.Black.copy(.38f),
         sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-        Column(Modifier.padding(horizontal=24.dp).padding(bottom=24.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Art(song,Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
-                Info(song,Modifier.weight(1f).padding(horizontal=12.dp),true)
+        fun panel(name:String) { initialPanel=name;selected=song;options=false }
+        val base=lerp(Color(0xff343333),accent,.17f)
+        val tile=Color.White.copy(.065f)
+        Column(Modifier.padding(horizontal=16.dp).padding(bottom=8.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(32.dp)).background(base)
+            .verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                Art(song,Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)))
+                Info(song,Modifier.weight(1f).padding(start=12.dp),true)
+                Action(Icons.Rounded.Add,"Add to playlist shortcut") { panel("lists") }
                 Action(if(favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,"Favorite",::star)
             }
-            Row(Modifier.fillMaxWidth().padding(vertical=12.dp),Arrangement.SpaceEvenly) {
-                Action(Icons.Rounded.Shuffle,"Shuffle queue") {
-                    val rest=queue.drop(index+1).shuffled()
-                    queue=queue.take(index+1)+rest
-                    p.replaceMediaItems(index+1,p.mediaItemCount,rest.map { it.item() })
+            Row(Modifier.fillMaxWidth().padding(vertical=8.dp),Arrangement.spacedBy(3.dp)) {
+                @Composable fun shortcut(icon:ImageVector,label:String,first:Boolean=false,last:Boolean=false,active:Boolean=false,click:()->Unit) {
+                    val l=if(first) 26.dp else 7.dp
+                    val r=if(last) 26.dp else 7.dp
+                    Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(l,r,r,l))
+                        .background(if(active) tint else tile).clickable(onClick=click),Alignment.Center) {
+                        Icon(icon,label,tint=if(active) dark else Color.White.copy(.76f),modifier=Modifier.size(21.dp))
+                    }
                 }
-                TextButton({ repeat=(repeat+1)%3;p.repeatMode=repeat }) {
-                    Text(listOf("Repeat off","Repeat one","Repeat all")[repeat])
+                shortcut(if(repeat==1) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                    listOf("Repeat off","Repeat one","Repeat all")[repeat],first=true,active=repeat!=0) {
+                    repeat=(repeat+1)%3
+                    p.repeatMode=repeat
                 }
-            }
-            listOf("Go to Album" to { showAlbum(song);up=false;expanded=false;options=false },
-                "Go to Artist" to { artistKey=artistId(song.artist);query="";page=3;up=false;expanded=false;options=false },
-                (if(full) "Ambient" else "Immersive") to {
+                shortcut(Icons.Rounded.Shuffle,"Shuffle queue") {
+                    if(p.isConnected && p.mediaItemCount==queue.size && index==p.currentMediaItemIndex) {
+                        val rest=queue.drop(index+1).shuffled()
+                        queue=queue.take(index+1)+rest
+                        p.replaceMediaItems(index+1,p.mediaItemCount,rest.map { it.item() })
+                        options=false
+                    }
+                }
+                shortcut(Icons.Rounded.QueueMusic,"Up Next") { options=false;up=true }
+                shortcut(Icons.Rounded.GraphicEq,if(full) "Ambient" else "Immersive") {
                     full=!full;prefs.edit().putBoolean("full",full).apply();options=false
-                },
-                "Choose artwork video" to { target=id;pick.launch(arrayOf("video/*"));options=false },
-                "Share" to {
-                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                        type="audio/*";putExtra(Intent.EXTRA_STREAM,song.uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    },"Share"));options=false
                 }
-            ).forEach { (label,action) ->
-                Text(label,Modifier.fillMaxWidth().clickable { action() }.padding(vertical=14.dp))
+                shortcut(Icons.Rounded.Movie,"Choose artwork video",last=true) {
+                    target=id;pick.launch(arrayOf("video/*"));options=false
+                }
             }
-            if(video!=null) TextButton({prefs.edit().remove("clip$id").apply();revision++}) { Text("Remove artwork video") }
+            Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clip(CircleShape).background(Color.White.copy(.12f))
+                .clickable { showAlbum(song);up=false;expanded=false;options=false },
+                horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Album,null,Modifier.size(20.dp))
+                Text("Go to Album",Modifier.padding(start=9.dp),fontWeight=FontWeight.Bold)
+            }
+            Spacer(Modifier.height(6.dp))
+            @Composable fun entry(icon:ImageVector,label:String,first:Boolean=false,last:Boolean=false,action:()->Unit) {
+                val t=if(first) 20.dp else 5.dp
+                val b=if(last) 20.dp else 5.dp
+                Row(Modifier.padding(top=2.dp).fillMaxWidth().heightIn(min=48.dp)
+                    .clip(RoundedCornerShape(t,t,b,b)).background(tile).clickable(onClick=action)
+                    .padding(horizontal=17.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Icon(icon,null,Modifier.size(20.dp))
+                    Text(label,Modifier.padding(start=14.dp),fontSize=16.sp)
+                }
+            }
+            entry(Icons.Rounded.PlaylistAdd,"Add to Playlist",first=true) { panel("lists") }
+            entry(Icons.Rounded.Radio,"Start Radio") { options=false;startRadio(song) }
+            entry(Icons.Rounded.Share,"Share") {
+                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type="audio/*";putExtra(Intent.EXTRA_STREAM,song.uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                },"Share"));options=false
+            }
+            entry(Icons.Rounded.Person,"Go to Artist") {
+                artistKey=artistId(song.artist);query="";page=3;up=false;expanded=false;options=false
+            }
+            if(video!=null) entry(Icons.Rounded.Movie,"Remove artwork video") {
+                prefs.edit().remove("clip$id").apply();revision++;options=false
+            }
+            entry(Icons.Rounded.Info,"Song Details",last=true) { panel("more") }
         }
     }
 }

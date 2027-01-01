@@ -88,9 +88,9 @@ internal fun filterTracks(songs:List<Song>,filter:SongFilter?,lists:SharedPrefer
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun SongMenu(track:Song?,lists:SharedPreferences,liked:Boolean,
     dismiss:()->Unit,star:()->Unit,enqueue:(Boolean)->Unit,browse:(SongFilter)->Unit,
-    radio:()->Unit,artwork:()->Unit) {
+    radio:()->Unit,artwork:()->Unit,initialPanel:String="main") {
     val context=LocalContext.current
-    var panel by remember(track) { mutableStateOf(if(track==null) "lists" else "main") }
+    var panel by remember(track) { mutableStateOf(if(track==null) "lists" else initialPanel) }
     var name by remember { mutableStateOf("") }
     fun message(text:String)=android.widget.Toast.makeText(context,text,android.widget.Toast.LENGTH_SHORT).show()
     fun choose(title:String) {
@@ -149,7 +149,7 @@ internal fun filterTracks(songs:List<Song>,filter:SongFilter?,lists:SharedPrefer
                 MenuRow(Icons.Rounded.MoreHoriz,"More",last=true) { panel="more" }
             } else {
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    IconButton(onClick={if(track==null) dismiss() else panel="main"}) { Icon(Icons.Rounded.ArrowBack,"Back") }
+                    IconButton(onClick={if(track==null || initialPanel!="main") dismiss() else panel="main"}) { Icon(Icons.Rounded.ArrowBack,"Back") }
                     Text(if(panel=="more") "Song Details" else "Playlists",fontWeight=FontWeight.Bold,fontSize=20.sp)
                 }
                 if(panel=="more" && track!=null) {
