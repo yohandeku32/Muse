@@ -1299,7 +1299,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     }
                 }
             }
-            // Keep playback geometry fixed. Move only the collapsed queue edge down.
+            // Move the queue with the buttons so it cannot cover them mid-drag.
             val peek=bar-14.dp
             val sheetTint=ink.copy(alpha=if(lightCover) .09f else .115f)
             val queueTravel=with(LocalDensity.current) { (panelH-peek).toPx().coerceAtLeast(1f) }
@@ -1308,7 +1308,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             },Orientation.Vertical,onDragStopped={ v ->
                 up=sheet.release(v/density,queueTravel/density)
             })
-            Column(Modifier.offset { IntOffset(0,(height-(peek+(panelH-peek)*sheet.value)*open.value).roundToPx()) }.fillMaxWidth()
+            Column(Modifier.offset { IntOffset(0,(height-peek-(panelH-peek)*q+(1-open.value)*travel).roundToPx()) }.fillMaxWidth()
                 .height(maxOf(panelH,peek))
                 .graphicsLayer { alpha=open.value.coerceIn(0f,1f) }
                 .clip(RoundedCornerShape(topStart=28.dp,topEnd=28.dp))
