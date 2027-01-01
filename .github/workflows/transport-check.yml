@@ -1,7 +1,7 @@
 name: Player drag and transport regression
 on:
   push:
-    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open]
+    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open, fix/codec-reclaimed]
 permissions:
   contents: read
 jobs:
@@ -22,6 +22,34 @@ jobs:
           file=app/src/main/java/com/yohandeku/muse/Main.kt
           grep -F 'return openLocalAudio({ source.open(spec) })' "$file"
           sed -i 's/return openLocalAudio({ source.open(spec) })/return openLocalAudio({ throw java.io.IOException(java.io.FileNotFoundException()) })/' "$file"
+      - name: Exercise a reclaimed decoder in the emulator build only
+        if: github.ref == 'refs/heads/fix/codec-reclaimed'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=next(Path("app/src/main").rglob("Main.kt"))
+          s=p.read_text().replace("var audioDecoder:String?=null","var audioDecoder:String?=null; var injected=false")
+          marker="if(!isPlaying) return"
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,marker+"""
+                          if(!injected) {
+                              injected=true
+                              serviceScope.launch {
+                                  delay(1350)
+                                  player.createMessage { _,_ ->
+                                      throw androidx.media3.exoplayer.ExoPlaybackException.createForUnexpected(
+                                          IllegalStateException("Simulated reclaim"),4006)
+                                  }.send()
+                              }
+                          }
+          """))
+          p=Path("ci/transport-check.py")
+          p.write_text(p.read_text().replace('snapshot("playback-log")','''assert "RECLAIMED audio=" in report,report[:400]
+          assert report.count("RETRY ")==1,report[:500]
+          assert elapsed_before_taps>=4,elapsed_before_taps
+          print("Reclaim retry passed",elapsed_before_taps,flush=True)
+          snapshot("playback-log")''').replace('for count,playing in','elapsed_before_taps=elapsed()\nfor count,playing in'))
+          PY
       - run: gradle :app:assembleDebug :app:testDebugUnitTest
       - run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
