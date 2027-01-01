@@ -22,7 +22,7 @@ import kotlinx.coroutines.*
 import kotlin.math.round
 
 private val specCache=LruCache<String,TrackSpecs>(64)
-private fun readSpecs(context:Context,song:Song):TrackSpecs? {
+internal fun readSpecs(context:Context,song:Song):TrackSpecs? {
     val extractor=MediaExtractor()
     try {
         extractor.setDataSource(context,song.uri,null)

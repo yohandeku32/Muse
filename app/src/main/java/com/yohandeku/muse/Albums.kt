@@ -145,28 +145,95 @@ private val mutedAlbum=Color(0xffbcbcc0)
 }
 
 @Composable internal fun AlbumDetail(album:AlbumCollection,bottom:Dp,current:Song,playing:Boolean,
-    favorite:(Song)->Boolean,revision:Int,play:(Int)->Unit,options:(Song)->Unit) {
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom)) {
-        item(key="album-header",contentType="header") {
-            Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=18.dp),
+    favorite:(Song)->Boolean,revision:Int,shuffle:()->Unit,add:()->Unit,play:(Int)->Unit,options:(Song)->Unit) {
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val tags by produceState(emptyList<String>(),album.cover.uri) {
+        value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                android.media.MediaMetadataRetriever().use { reader ->
+                    reader.setDataSource(context,album.cover.uri)
+                    listOf(android.media.MediaMetadataRetriever.METADATA_KEY_GENRE,
+                        android.media.MediaMetadataRetriever.METADATA_KEY_YEAR,
+                        android.media.MediaMetadataRetriever.METADATA_KEY_DATE).map {
+                        reader.extractMetadata(it)?.trim().orEmpty()
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+    val specs by produceState<TrackSpecs?>(null,album.cover.uri) {
+        value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readSpecs(context,album.cover) }
+    }
+    val total=remember(album) { album.tracks.sumOf { it.duration } }
+    val shape=RoundedCornerShape(10.dp)
+    LazyColumn(Modifier.fillMaxSize().background(Color(0xff090909)),contentPadding=PaddingValues(bottom=bottom)) {
+        item(key="album-header") {
+            Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=20.dp),
                 horizontalAlignment=Alignment.CenterHorizontally) {
-                AlbumArtwork(album,Modifier.fillMaxWidth(.64f).widthIn(max=320.dp).aspectRatio(1f)
-                    .clip(RoundedCornerShape(16.dp)),768)
-                Text(album.title,Modifier.padding(top=16.dp),fontSize=24.sp,fontWeight=FontWeight.Bold,
-                    maxLines=2,overflow=TextOverflow.Ellipsis)
-                Text(album.artist,color=mutedAlbum,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(album.countLabel,Modifier.padding(top=3.dp),color=mutedAlbum,fontSize=12.sp)
-                FilledTonalButton(onClick={play(0)},modifier=Modifier.padding(top=14.dp)) {
-                    Icon(Icons.Rounded.PlayArrow,null,Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Play album")
+                AlbumArtwork(album,Modifier.widthIn(max=360.dp).fillMaxWidth(.75f).aspectRatio(1f)
+                    .clip(shape).border(1.dp,Color.White.copy(.12f),shape),900)
+                Text(album.title,Modifier.padding(top=12.dp),fontSize=23.sp,lineHeight=27.sp,fontWeight=FontWeight.Bold,
+                    textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Row(Modifier.padding(top=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                    val names=remember(album) { album.artist.split(", "," & ").take(3) }
+                    Row(horizontalArrangement=Arrangement.spacedBy((-6).dp)) {
+                        names.forEach { name ->
+                            val portrait=AppleArtistPortraitLoader.cached(name)
+                            Box(Modifier.size(24.dp).clip(RoundedCornerShape(50)).background(Color(0xff393939))
+                                .border(1.dp,Color.Black,RoundedCornerShape(50)),Alignment.Center) {
+                                if(portrait!=null) Image(portrait.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+                                else Text(name.take(1).uppercase(),fontSize=12.sp)
+                            }
+                        }
+                    }
+                    Text(album.artist,Modifier.padding(start=10.dp),fontSize=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+                val meta=tags.take(2).filter { it.isNotBlank() }.joinToString(" · ")
+                Text(meta.ifBlank { album.countLabel },Modifier.padding(top=4.dp),color=mutedAlbum,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Row(Modifier.padding(top=16.dp).widthIn(max=300.dp).fillMaxWidth(.71f).height(56.dp),
+                    horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp,7.dp,7.dp,28.dp))
+                        .background(Color(0xff303030)).clickable(onClick=shuffle),Alignment.Center) {
+                        Icon(Icons.Rounded.Shuffle,"Shuffle album",Modifier.size(20.dp))
+                    }
+                    Row(Modifier.weight(2f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(Color.White)
+                        .clickable { play(0) },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
+                        Icon(Icons.Rounded.PlayArrow,"Play album",Modifier.size(20.dp),tint=Color.Black)
+                        Text("Play",Modifier.padding(start=6.dp),color=Color.Black,fontWeight=FontWeight.Medium)
+                    }
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp,28.dp,28.dp,7.dp))
+                        .background(Color(0xff303030)).clickable(onClick=add),Alignment.Center) {
+                        Icon(Icons.Rounded.Add,"Add album to queue")
+                    }
                 }
             }
         }
-        itemsIndexed(album.tracks,key={_,track->track.uri.toString()},contentType={_,_->"track"}) { i,track ->
+        itemsIndexed(album.tracks,key={_,track->track.uri.toString()}) { i,track ->
             val liked=remember(track.uri,revision) { favorite(track) }
-            TrackRow(track,i==0,i==album.tracks.lastIndex,current==track && playing,liked,
-                play={play(i)},options={options(track)})
+            val top=if(i==0) 20.dp else 5.dp
+            val end=if(i==album.tracks.lastIndex) 20.dp else 5.dp
+            Row(Modifier.padding(horizontal=12.dp).padding(bottom=2.dp).fillMaxWidth()
+                .clip(RoundedCornerShape(top,top,end,end)).background(Color(0xff171717))
+                .clickable { play(i) }.heightIn(min=56.dp).padding(start=8.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                Box(Modifier.width(36.dp),Alignment.Center) {
+                    if(current==track && playing) Icon(Icons.Rounded.GraphicEq,"Playing",Modifier.size(18.dp))
+                    else Text((i+1).toString(),fontSize=14.sp,color=mutedAlbum)
+                }
+                Column(Modifier.weight(1f).padding(horizontal=6.dp,vertical=6.dp)) {
+                    Text((if(liked) "★ " else "")+track.title,fontSize=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(track.artist,color=mutedAlbum,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+                Text(time(track.duration),fontSize=13.sp)
+                IconButton({options(track)}) { Icon(Icons.Rounded.MoreHoriz,"Options for "+track.title) }
+            }
+        }
+        item {
+            Column(Modifier.padding(16.dp)) {
+                Text(listOfNotNull(tags.getOrNull(2)?.takeIf { it.matches(Regex("[0-9]{4}(-[0-9]{2}-[0-9]{2})?")) },
+                    album.countLabel,if(total>0) time(total) else null).joinToString(" · "),fontSize=13.sp)
+                Text(specs?.rights ?: album.artist,color=mutedAlbum,fontSize=12.sp)
+            }
         }
     }
 }

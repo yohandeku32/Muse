@@ -841,7 +841,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             expanded=true
         }
         if(!opened) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=if(page==3 && artistKey!=null) 0.dp else top)) {
-            if(page!=3 || artistKey==null) Row(Modifier.padding(horizontal=16.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) {
+            val albumPage=page==2 && albumKey!=null
+            if(page!=3 || artistKey==null) Row(Modifier.padding(horizontal=16.dp,vertical=if(albumPage) 3.dp else 16.dp),verticalAlignment=Alignment.CenterVertically) {
                 if(page==1) {
                     IconButton(onClick={leaveSongs()},modifier=Modifier.size(44.dp).background(Color(0xff262626),CircleShape)) {
                         Icon(Icons.Rounded.ArrowBack,"Back")
@@ -856,16 +857,23 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     }
                     Action(Icons.Rounded.Search,"Search") { query="";page=4 }
                 } else if(page==2 && albumKey!=null) {
-                    Action(Icons.Rounded.ArrowBack,"Back") { albumKey=null }
-                    Text(openAlbum?.title ?: "Album",Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.Bold,
-                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Box(Modifier.background(Color(0xff262626),CircleShape)) {
+                        Action(Icons.Rounded.ArrowBack,"Back") { albumKey=null }
+                    }
+                    Spacer(Modifier.weight(1f))
                 } else Column(Modifier.weight(1f)) {
                     Text("MUSE",color=Color.LightGray,fontWeight=FontWeight.Bold,letterSpacing=2.sp,fontSize=12.sp)
                     Text(tabs[page],fontSize=34.sp,lineHeight=40.sp,fontWeight=FontWeight.Bold)
                 }
                 var menu by remember { mutableStateOf(false) }
-                Box {
-                    Action(Icons.Rounded.Settings,"Settings") { menu=true }
+                Row(if(albumPage) Modifier.background(Color(0xff262626),CircleShape) else Modifier) {
+                    if(albumPage && openAlbum!=null) Action(Icons.Rounded.Share,"Share album") {
+                        val message=openAlbum.title+" — "+openAlbum.artist+"\n"+openAlbum.tracks.joinToString("\n") { it.title }
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type="text/plain";putExtra(Intent.EXTRA_TEXT,message.take(16000))
+                        },"Share album"))
+                    }
+                    Action(if(albumPage) Icons.Rounded.MoreHoriz else Icons.Rounded.Settings,if(albumPage) "Album options" else "Settings") { menu=true }
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
                         if(online) Text("Online artwork search sends song titles, artists and albums to artwork.m8tec.top and Apple.",
                             Modifier.width(252.dp).padding(horizontal=16.dp,vertical=6.dp),fontSize=12.sp,lineHeight=16.sp)
@@ -902,6 +910,16 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 else if(openAlbum!=null) key(openAlbum.key) {
                     AlbumDetail(openAlbum,bottom+152.dp,song,playing,
                         favorite={prefs.getBoolean(it.uri.toString(),false)},revision=revision,
+                        shuffle={startTrack(0,openAlbum.tracks.shuffled())},
+                        add={
+                            if(p.isConnected && p.mediaItemCount==queue.size) {
+                                cancelSkip()
+                                val tracks=openAlbum.tracks
+                                p.addMediaItems(tracks.map { it.item() })
+                                queue=queue+tracks
+                                android.widget.Toast.makeText(context,"Album added to queue",0).show()
+                            } else android.widget.Toast.makeText(context,"Queue isn’t ready yet",0).show()
+                        },
                         play={startTrack(it,openAlbum.tracks)},options={selected=it})
                 } else Box(Modifier.fillMaxWidth().padding(24.dp),Alignment.Center) {
                     if(albums.isEmpty()) CircularProgressIndicator()
