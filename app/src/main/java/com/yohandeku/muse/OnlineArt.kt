@@ -16,7 +16,25 @@ import kotlin.coroutines.resume
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun MotionArt(song: Song, local: String?, motionReady:MutableState<Boolean>, onTone:(CoverTone?)->Unit) {
+internal fun rememberVideoDecoder(context:android.content.Context,remote:Boolean):ExoPlayer? {
+    return remember(context,remote) {
+        try {
+        val builder=ExoPlayer.Builder(context)
+        if(remote) AppleTallVideoCache.mediaSourceFactory(context)?.let { builder.setMediaSourceFactory(it) }
+        builder.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+        builder.build().apply {
+            volume=0f
+            trackSelectionParameters=trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,true).build()
+            repeatMode=Player.REPEAT_MODE_ONE
+        }
+        } catch(_:RuntimeException) { null }
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+internal fun MotionArt(localPlayer:ExoPlayer?,song: Song, local: String?, motionReady:MutableState<Boolean>, onTone:(CoverTone?)->Unit) {
     val context = LocalContext.current.applicationContext
     var foreground by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
@@ -25,7 +43,7 @@ internal fun MotionArt(song: Song, local: String?, motionReady:MutableState<Bool
     }
     if (!foreground) return
     if(local!=null) {
-        ArtworkLoop(local,false,motionReady,onTone)
+        if(localPlayer!=null) ArtworkLoop(local,false,motionReady,onTone,localPlayer)
         return
     }
     val url by produceState<String?>(null,song) {
@@ -41,25 +59,13 @@ internal fun MotionArt(song: Song, local: String?, motionReady:MutableState<Bool
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<Boolean>, onTone:(CoverTone?)->Unit) { 
+private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<Boolean>, onTone:(CoverTone?)->Unit,shared:ExoPlayer?=null) {
     val context=LocalContext.current.applicationContext
-    val player=remember(stream) {
-        try {
-        val builder=ExoPlayer.Builder(context)
-        if(remote) AppleTallVideoCache.mediaSourceFactory(context)?.let { builder.setMediaSourceFactory(it) }
-        builder.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
-        builder.build().apply {
-            volume=0f
-            trackSelectionParameters=trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,true).build()
-            repeatMode=Player.REPEAT_MODE_ONE
-        }
-        } catch(_:RuntimeException) { null }
-    } ?: return
+    val player=shared ?: rememberVideoDecoder(context,remote) ?: return
     var ratio by remember { mutableFloatStateOf(0f) }
     var ready by remember { mutableStateOf(false) }
     DisposableEffect(player) {
-        player.addListener(object:Player.Listener {
+        val listener=object:Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if(videoSize.height>0) ratio=videoSize.width*videoSize.pixelWidthHeightRatio/videoSize.height
             }
@@ -68,7 +74,8 @@ private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<
                 ready=false
                 if(remote) AppleMusicAnimatedArtworkLoader.nextPlaybackUrl(stream)
             }
-        })
+        }
+        player.addListener(listener)
         val item=MediaItem.Builder().setUri(stream)
         if(stream.substringBefore('?').endsWith(".m3u8",true)) item.setMimeType(MimeTypes.APPLICATION_M3U8)
         try {
@@ -76,7 +83,11 @@ private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<
         player.playWhenReady=true
         player.prepare()
         } catch(_:RuntimeException) { ready=false }
-        onDispose { player.clearVideoSurface(); player.release() }
+        onDispose {
+            player.removeListener(listener)
+            player.clearVideoSurface()
+            if(shared==null) player.release() else player.stop()
+        }
     }
     var texture by remember { mutableStateOf<TextureView?>(null) }
     val publish by rememberUpdatedState(onTone)
@@ -130,7 +141,7 @@ private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<
             view.tag=ratio
             crop(view,ratio)
         }
-        if(ready && view.alpha==0f) view.animate().alpha(1f).setDuration(240).start()
+        if(ready && view.alpha==0f) view.animate().alpha(1f).setDuration(140).start()
         if(!ready) { view.animate().cancel();view.alpha=0f }
     })
 }
