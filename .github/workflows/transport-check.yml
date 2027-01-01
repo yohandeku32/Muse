@@ -1,7 +1,7 @@
 name: Player drag and transport regression
 on:
   push:
-    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open, fix/codec-reclaimed]
+    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open, fix/codec-reclaimed, fix/alac-software]
 permissions:
   contents: read
 jobs:
@@ -49,6 +49,37 @@ jobs:
           assert elapsed_before_taps>=4,elapsed_before_taps
           print("Reclaim retry passed",elapsed_before_taps,flush=True)
           snapshot("playback-log")''').replace('for count,playing in','elapsed_before_taps=elapsed()\nfor count,playing in'))
+          PY
+      - name: Prepare silent ALAC fixture
+        if: github.ref == 'refs/heads/fix/alac-software'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          ffmpeg -loglevel error -f lavfi -i anullsrc=r=44100:cl=stereo -t 90 -c:a alac -metadata title="First fixture" -metadata artist="Muse Test" -metadata album="Alpha Album" alac.m4a
+      - name: Simulate resource reclamation four seconds after pause on the test build
+        if: github.ref == 'refs/heads/fix/alac-software'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=next(Path("app/src/main").rglob("Main.kt"))
+          s=p.read_text().replace("var audioDecoder:String?=null","var audioDecoder:String?=null; var injected=false")
+          marker="if(!playWhenReady) {"
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,marker+"""
+                              if(!injected) {
+                                  injected=true
+                                  serviceScope.launch {
+                                      delay(4000)
+                                      if(player.playWhenReady) { injected=false; return@launch }
+                                      if(!player.playWhenReady) player.createMessage { _,_ ->
+                                          throw androidx.media3.exoplayer.ExoPlaybackException.createForUnexpected(
+                                              IllegalStateException("Test paused reclaim"),4006)
+                                      }.send()
+                                  }
+                              }
+          """))
+          p=Path("ci/transport-check.py")
+          p.write_text(p.read_text().replace('assert "ERROR 4006" not in report','assert "DEFER reclaimed while paused" in report and "RETRY " not in report, report[:1000]').replace('time.sleep(1.65)','time.sleep(4.5 if not expected_playing else 1.65)'))
           PY
       - run: gradle :app:assembleDebug :app:testDebugUnitTest
       - run: sudo chmod 666 /dev/kvm

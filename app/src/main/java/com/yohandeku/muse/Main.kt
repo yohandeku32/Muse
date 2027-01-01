@@ -105,13 +105,21 @@ class Playback : MediaSessionService() {
             LocalAudioSource(contentResolver,defaults.createDataSource())
         }
         val reclaimedCodec=java.util.concurrent.atomic.AtomicReference<String?>(null)
+        // Keep the standard renderer first for every other format.
+        val softwareAlac=androidx.media3.decoder.ffmpeg.FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_ALAC)
+        PlaybackLog.record("ALAC softwareAvailable=$softwareAlac")
         val renderers=androidx.media3.exoplayer.DefaultRenderersFactory(this)
+            .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
             .setMediaCodecSelector { mime,secure,tunneling ->
                 val available=androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT
                     .getDecoderInfos(mime,secure,tunneling)
                 val failed=reclaimedCodec.get()
-                if(failed==null || !mime.startsWith("audio/")) available
+                if(softwareAlac && mime==MimeTypes.AUDIO_ALAC && !secure && !tunneling &&
+                    available.any { it.name.equals("c2.mtk.alac.decoder",ignoreCase=true) }) {
+                    PlaybackLog.record("ALAC bypass c2.mtk.alac.decoder")
+                    emptyList()
+                } else if(failed==null || !mime.startsWith("audio/")) available
                 else available.sortedBy { when {
                     it.name==failed -> 2
                     it.softwareOnly -> 0
@@ -156,6 +164,10 @@ class Playback : MediaSessionService() {
                     staticArtworkFor=id
                     reclaimedCodec.set(audioDecoder.orEmpty())
                     PlaybackLog.record("RECLAIMED audio=$audioDecoder staticArtwork=true",player)
+                }
+                if(reclaimed && !player.playWhenReady) {
+                    PlaybackLog.record("DEFER reclaimed while paused",player)
+                    return
                 }
                 if(!retryOutput(error.errorCode,player.playWhenReady,retried)) return
                 // The failed renderer is torn down after this callback. Don't
@@ -1041,6 +1053,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 taps.reset()
                 showPause=false
                 errorNotice?.cancel()
+                if(error.errorCode==PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED &&
+                    !p.playWhenReady && !pausing) return
                 if(error.errorCode==PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND && !p.playWhenReady && !pausing)
                     return
                 if(pausing) {
@@ -1053,6 +1067,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     if(retryOutput(error.errorCode,true,false)) delay(850)
                     if(!p.isConnected || p.currentMediaItemIndex!=failedIndex ||
                         p.currentMediaItem?.mediaId!=failedId || p.playerError==null) return@launch
+                    if(error.errorCode==PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED &&
+                        !p.playWhenReady) return@launch
                     val name=error.errorCodeName.removePrefix("ERROR_CODE_").replace('_',' ')
                     val notice=if(error.errorCode==PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
                         "Song unavailable (2005). Check storage or use Scan again."
