@@ -22,6 +22,25 @@ for i in range(3):
 assert drag.wait()==0
 time.sleep(1)
 wait_for("Options")
+# Reverse an unfinished drag without lifting the pointer.
+shell("input motionevent DOWN 350 280")
+try:
+    for i,y in enumerate([330,410,490,410,330]):
+        shell(f"input motionevent MOVE 350 {y}")
+        time.sleep(.18)
+        snapshot("reverse"+str(i))
+finally:
+    shell("input motionevent UP 350 330")
+time.sleep(1)
+wait_for("Options")
+shell("input keyevent 4")
+wait_for("Sort songs")
+time.sleep(.7)
+rise=sp.Popen(["adb","shell","input swipe 235 1320 235 60 3800"])
+time.sleep(3.1)
+snapshot("rising")
+assert rise.wait()==0
+wait_for("Options")
 for burst in [[play]*30,[nxt,play,prev,play]*8,[nxt,prev]*12]:
     shell("; ".join(f"input tap {x} {y}" for x,y in burst))
     time.sleep(1)
