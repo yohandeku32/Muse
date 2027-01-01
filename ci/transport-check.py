@@ -14,6 +14,23 @@ play=center("Play / Pause")
 prev=center("Previous")
 nxt=center("Next")
 print("Transport",prev,play,nxt)
+def elapsed():
+    clock=next(v for v in labels(dump()) if re.fullmatch(r"\d+:\d{2}",v))
+    m,s=map(int,clock.split(":"))
+    return m*60+s
+
+def burst_check(count,expected_playing):
+    shell("; ".join([f"input tap {play[0]} {play[1]}"]*count))
+    time.sleep(.8)
+    start=elapsed()
+    time.sleep(1.65)
+    end=elapsed()
+    print("Playback check",count,expected_playing,start,end,flush=True)
+    assert (end>start if expected_playing else end==start), (count,start,end)
+    assert shell("pidof "+package).strip()==pid
+
+for count,playing in [(2,True),(1,False),(2,False),(1,True),(10,True)]:
+    burst_check(count,playing)
 snapshot("before")
 drag=sp.Popen(["adb","shell","input swipe 350 280 350 535 3200"])
 for i in range(3):
