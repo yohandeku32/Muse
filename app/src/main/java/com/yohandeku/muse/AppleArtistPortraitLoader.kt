@@ -18,10 +18,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-internal const val APPLE_ARTIST_PREFETCH_LIMIT = 128
 
 internal object AppleArtistPortraitLoader {
     private val store = AppleArtistPortraitStore()
+    fun saved(context:Context,name:String)=store.saved(context,name)
     fun ready(context:Context,name:String)=store.cached(name)!=null || store.hasFreshDiskEntry(context,name)
     fun cached(name:String) = store.cached(name)
     suspend fun load(context:Context, name:String) = store.load(context,name)
@@ -43,6 +43,8 @@ internal class AppleArtistPortraitStore(
     private fun fresh(file: File) = file.isFile && clock() - file.lastModified() in 0 until PORTRAIT_TTL
 
     fun cached(name: String): Bitmap? = images.get(ArtistNameUtils.cacheKey(name))
+
+    fun saved(context:Context,name:String)=File(directory(context),fileKey(name)+".img").length()>0
 
     fun hasFreshDiskEntry(context: Context, name: String): Boolean {
         val dir = directory(context)
@@ -92,12 +94,7 @@ internal class AppleArtistPortraitStore(
                     if (!temp.renameTo(imageFile)) { imageFile.writeBytes(response.bytes); temp.delete() }
                     imageFile.setLastModified(clock())
                     missFile.delete()
-                    dir.listFiles { file -> file.extension == "img" }?.sortedByDescending { it.lastModified() }
-                        ?.drop(APPLE_ARTIST_PREFETCH_LIMIT)?.forEach { file ->
-                            file.delete()
-                            File(dir, "${file.nameWithoutExtension}.url").delete()
-                        }
-                    trimMetadata(dir)
+
                 }
                 bitmap
             } catch (cancelled: CancellationException) {
@@ -117,12 +114,7 @@ internal class AppleArtistPortraitStore(
         runCatching {
             file.parentFile?.mkdirs()
             file.writeText(until.toString())
-            file.parentFile?.let(::trimMetadata)
         }
-    }
-    private fun trimMetadata(directory: File) {
-        directory.listFiles { file -> file.extension in setOf("miss", "url") }
-            ?.sortedByDescending { it.lastModified() }?.drop(128)?.forEach(File::delete)
     }
     private fun decode(bytes: ByteArray): Bitmap? {
         if (bytes.isEmpty() || bytes.size > MAX_PORTRAIT_BYTES) return null
