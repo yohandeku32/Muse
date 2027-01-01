@@ -64,6 +64,39 @@ class Playback : MediaSessionService() {
     }
 }
 
+private enum class SongOrder(val label:String) {
+    NEW("Newest added"), OLD("Oldest added"), AZ("Title A–Z"), ZA("Title Z–A"),
+    ARTIST("Artist A–Z"), ALBUM("Album A–Z"), LONG("Longest first"), SHORT("Shortest first");
+
+    fun applyTo(tracks:List<Song>):List<Song> = when(this) {
+        NEW -> tracks // MediaStore already returns DATE_ADDED descending.
+        OLD -> tracks.reversed()
+        AZ -> tracks.sortedBy { it.title.lowercase() }
+        ZA -> tracks.sortedByDescending { it.title.lowercase() }
+        ARTIST -> tracks.sortedWith(compareBy<Song> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
+        ALBUM -> tracks.sortedWith(compareBy<Song> { it.album.lowercase() }.thenBy { it.trackNumber }.thenBy { it.title.lowercase() })
+        LONG -> tracks.sortedByDescending { it.duration }
+        SHORT -> tracks.sortedBy { it.duration }
+    }
+}
+
+@Composable private fun SongSortButton(order:SongOrder,choose:(SongOrder)->Unit) {
+    var visible by remember { mutableStateOf(false) }
+    Box {
+        IconButton({visible=true},Modifier.background(Color(0xff262626),CircleShape)) {
+            Icon(Icons.Rounded.Sort,"Sort songs")
+        }
+        DropdownMenu(expanded=visible,onDismissRequest={visible=false},shape=RoundedCornerShape(20.dp),
+            containerColor=Color(0xff262626)) {
+            SongOrder.entries.forEach { item ->
+                DropdownMenuItem(text={Text(item.label,color=Color.White)},
+                    trailingIcon={if(order==item) Icon(Icons.Rounded.Check,"Selected",tint=Color.White)},
+                    onClick={visible=false;choose(item)})
+            }
+        }
+    }
+}
+
 data class Song(val uri: Uri, val title: String, val artist: String, val album: String, val duration:Long=0L, val albumId:Long=0L, val trackNumber:Int=0) {
     fun item() = MediaItem.Builder().setMediaId(uri.toString()).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
@@ -778,7 +811,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     BackHandler(page==1 && !expanded && !options) { leaveSongs() }
     var collection by remember(page) { mutableIntStateOf(0) }
     BackHandler(page==0 && collection!=0 && !expanded && !options) { collection=0 }
-    val results by produceState<List<Song>>(library,page,query,library,revision,collection,recent,filter) {
+    var songOrder by remember {
+        mutableStateOf(SongOrder.entries.firstOrNull { it.name==prefs.getString("songOrder","AZ") } ?: SongOrder.AZ)
+    }
+    val results by produceState<List<Song>>(library,page,query,library,revision,collection,recent,filter,songOrder) {
+        val order=songOrder
         val currentFilter=filter
         val tab=page
         val search=query
@@ -801,7 +838,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     favorites.addAll(rest)
                     favorites
                 }
-                1 -> filterTracks(library,currentFilter,lists)
+                1 -> if(currentFilter==null) order.applyTo(library) else filterTracks(library,currentFilter,lists)
                 2 -> emptyList()
                 3 -> emptyList()
                 else -> library.filter { (it.title+" "+it.artist+" "+it.album).contains(search,true) }
@@ -848,6 +885,12 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         Icon(Icons.Rounded.ArrowBack,"Back")
                     }
                     Spacer(Modifier.weight(1f))
+                    if(filter==null) SongSortButton(songOrder) { next ->
+                        if(next!=songOrder) {
+                            songOrder=next
+                            prefs.edit().putString("songOrder",next.name).apply()
+                        }
+                    }
                     Action(Icons.Rounded.QueueMusic,"Playlists") { showLists=true }
                 } else if(page==0) {
                     if(collection==0) Box(Modifier.weight(1f)) { HomeProfile(prefs) }
@@ -925,7 +968,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     if(albums.isEmpty()) CircularProgressIndicator()
                     else Text("Album not available",color=Color.LightGray)
                 }
-            } else key(page,collection,filter) {
+            } else key(page,collection,filter,songOrder) {
                 LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+152.dp)) {
                     if(page==1) item(key="song-heading") {
                         Text(filter?.title ?: "Songs",Modifier.padding(start=20.dp,end=20.dp,bottom=20.dp),
