@@ -1306,7 +1306,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         LaunchedEffect(closed,opened,id) {
             if(opened) warm=true else if(closed) { delay(950); warm=false }
         }
-        val miniY=height-bottom-136.dp
+        val navBottom=bottom+12.dp
+        val navHeight=60.dp
+        val playerGap=4.dp
+        val miniY=height-navBottom-navHeight-playerGap-64.dp
+        // Both the moving cover and its touch target finish on the tab row center.
+        val dockTravel=32.dp+playerGap+navHeight/2
+        val listBottom=height-miniY+16.dp
         fun startTrack(i:Int,tracks:List<Song> = shown) {
             if(i !in tracks.indices || !p.isConnected) return
             pendingTap?.cancel()
@@ -1419,22 +1425,22 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
-        if(!opened) Column(Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).padding(top=if(page==3 && artistKey!=null) 0.dp else top)) {
+        if(!opened) Column(Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).padding(top=if(page==1 || (page==3 && artistKey!=null)) 0.dp else top)) {
             val albumPage=page==2 && albumKey!=null
             if(page!=1) Header(albumPage)
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Songs, albums, artists")},singleLine=true,shape=CircleShape)
             if(page==3) {
-                ArtistIndex(library,artistKey,artistScroll,bottom+152.dp,song,playing,revision,
+                ArtistIndex(library,artistKey,artistScroll,listBottom,song,playing,revision,
                     liked={prefs.getBoolean(it.uri.toString(),false)},open={artistKey=it},back={artistKey=null},openAlbum={showAlbum(it)},
                     play={i,tracks->startTrack(i,tracks)},options={selected=it})
             } else if(page==2) {
                 if(albumKey==null) AlbumLibrary(albums,albumOrder,{
                     if(albumOrder!=it) { albumOrder=it;albumScroll.requestScrollToItem(0);albumListScroll.requestScrollToItem(0) }
                 },albumGrid,{albumGrid=it},
-                    albumScroll,albumListScroll,bottom+152.dp) { albumKey=it.key }
+                    albumScroll,albumListScroll,listBottom) { albumKey=it.key }
                 else if(openAlbum!=null) key(openAlbum.key) {
-                    AlbumDetail(openAlbum,bottom+152.dp,song,playing,
+                    AlbumDetail(openAlbum,listBottom,song,playing,
                         favorite={prefs.getBoolean(it.uri.toString(),false)},revision=revision,
                         shuffle={startTrack(0,openAlbum.tracks.shuffled())},
                         add={
@@ -1452,7 +1458,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     else Text("Album not available",color=secondaryText)
                 }
             } else key(page,collection,filter,songOrder) {
-                LazyColumn(Modifier.fillMaxSize(),state=if(page==1) songsState else rememberLazyListState(),contentPadding=PaddingValues(top=if(page==1) 80.dp else 0.dp,bottom=bottom+152.dp)) {
+                LazyColumn(Modifier.fillMaxSize(),state=if(page==1) songsState else rememberLazyListState(),contentPadding=PaddingValues(top=if(page==1) top+80.dp else 0.dp,bottom=listBottom)) {
                     if(page==1) item(key="song-heading") {
                         Text(filter?.title ?: "Songs",Modifier.padding(start=20.dp,end=20.dp,bottom=20.dp),
                             fontSize=33.sp,lineHeight=39.sp,letterSpacing=(-.7).sp,fontWeight=FontWeight.Bold,
@@ -1510,7 +1516,14 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
-        if(!opened && page==1) Box(Modifier.padding(top=top)) { Header(false) }
+        if(!opened && page==1) {
+            // Scroll beneath the system icons without a hard clipping edge.
+            val base=pageColor
+            Box(Modifier.fillMaxWidth().height(top+24.dp).background(
+                Brush.verticalGradient(0f to base, .36f to base.copy(alpha=.96f), 1f to base.copy(alpha=0f))
+            ))
+            Box(Modifier.padding(top=top)) { Header(false) }
+        }
         if(navVisible) MuseTabs(page,tabs,icons,fold,Modifier.align(Alignment.BottomCenter)
             .layout { m,c ->
                 val t=fold.value
@@ -1518,7 +1531,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 val child=m.measure(c.copy(minWidth=w,maxWidth=w))
                 layout(w,child.height) { child.placeRelative((-34).dp.times(t).roundToPx(),0) }
             }
-            .offset(y=-bottom-4.dp).graphicsLayer { translationY=(bottom+76.dp).toPx()*(open.value/.24f).coerceIn(0f,1f) }.height(60.dp)
+            .offset(y=-navBottom).graphicsLayer { translationY=(navBottom+navHeight+12.dp).toPx()*(open.value/.24f).coerceIn(0f,1f) }.height(navHeight)
             .clip(CircleShape).background(surfaceTone(Color(0xff212122),Color(0xffe2e2e9))).padding(6.dp)) { i ->
             if(i==3) artistKey=null
             if(i==2) albumKey=null
@@ -1577,7 +1590,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         if(!opened && showRow) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
             .graphicsLayer {
                 val t=fold.value
-                translationY=70.dp.toPx()*t-76.dp.toPx()*open.value
+                translationY=dockTravel.toPx()*t-76.dp.toPx()*open.value
                 translationX=(coverX+70.dp-width).toPx()*t
                 // Slide and fade the text at its natural aspect ratio.
                 translationX+=(size.width-size.height)*t*.18f
@@ -1645,13 +1658,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 scaleY=scaleX
                 val shift=fold.value*(1f-progress)
                 translationX=((coverX-26.dp)*shift+(-26).dp*progress+(width-w)/2*progress).toPx()
-                translationY=(70.dp*shift+(targetY-miniY-8.dp)*progress).toPx()
+                translationY=(dockTravel*shift+(targetY-miniY-8.dp)*progress).toPx()
                 clip=true
                 shape=RoundedCornerShape((12.dp+12.dp*shift)/scaleX)
             })
             if(bubble && closed) {
                 val ink=surfaceTone(tint,dark)
-                Canvas(Modifier.offset(coverX-4.dp,miniY+74.dp).size(56.dp).then(slide)
+                Canvas(Modifier.offset(coverX-4.dp,miniY+dockTravel+4.dp).size(56.dp).then(slide)
                     .clip(CircleShape).clickable(onClickLabel="Open player") { expanded=true }) {
                     drawArc(ink,-90f,360f*trackProgress.value,false,style=androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
                 }
