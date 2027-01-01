@@ -567,6 +567,16 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     var options by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val view = LocalView.current
+    // Reapply on focus return from dialogs, the picker or the launcher.
+    // Keep refresh-rate changes independent of transient focus changes.
+    val focused=androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(window,view,expanded,focused) {
+        if(focused) {
+            val controller=androidx.core.view.WindowCompat.getInsetsController(window,view)
+            val status=androidx.core.view.WindowInsetsCompat.Type.statusBars()
+            if(expanded) controller.hide(status) else controller.show(status)
+        }
+    }
     DisposableEffect(window,view,expanded) {
         val bars = androidx.core.view.WindowCompat.getInsetsController(window,view)
         val status = androidx.core.view.WindowInsetsCompat.Type.statusBars()
@@ -580,7 +590,6 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         if (expanded) {
             if(rate!=null) window.attributes=window.attributes.apply { preferredRefreshRate=rate }
             bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            bars.hide(status)
         }
         onDispose {
             if (expanded) {
