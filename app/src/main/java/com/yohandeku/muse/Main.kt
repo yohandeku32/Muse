@@ -165,6 +165,10 @@ class Playback : MediaSessionService() {
                     reclaimedCodec.set(audioDecoder.orEmpty())
                     PlaybackLog.record("RECLAIMED audio=$audioDecoder staticArtwork=true",player)
                 }
+                if(reclaimed && !player.playWhenReady) {
+                    PlaybackLog.record("DEFER reclaimed while paused",player)
+                    return
+                }
                 if(!retryOutput(error.errorCode,player.playWhenReady,retried)) return
                 // The failed renderer is torn down after this callback. Don't
                 // replace the queue or request play while the sink is closing.
@@ -1049,6 +1053,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 taps.reset()
                 showPause=false
                 errorNotice?.cancel()
+                if(error.errorCode==PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED &&
+                    !p.playWhenReady && !pausing) return
                 if(error.errorCode==PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND && !p.playWhenReady && !pausing)
                     return
                 if(pausing) {
@@ -1061,6 +1067,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     if(retryOutput(error.errorCode,true,false)) delay(850)
                     if(!p.isConnected || p.currentMediaItemIndex!=failedIndex ||
                         p.currentMediaItem?.mediaId!=failedId || p.playerError==null) return@launch
+                    if(error.errorCode==PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED &&
+                        !p.playWhenReady) return@launch
                     val name=error.errorCodeName.removePrefix("ERROR_CODE_").replace('_',' ')
                     val notice=if(error.errorCode==PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
                         "Song unavailable (2005). Check storage or use Scan again."
