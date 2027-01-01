@@ -1,0 +1,79 @@
+name: Publish signed Muse 0.4.21
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.4.21.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: Muse-unsigned
+          run-id: 53148847337
+          github-token: ${{ github.token }}
+          path: build-input
+      - name: Verify offline signature and release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.21.apk
+          echo '54e42c213a8d19568506a9e1d28f8b0472a494466b0720fc80cc0f9208cd74e5  build-input/unsigned.apk' | sha256sum -c -
+          git diff --exit-code ae42f74a46a730cfc39e5c0c7eef7a79f1f25b80 HEAD -- app settings.gradle
+          python3 ci/assemble_signed.py build-input/unsigned.apk ci/v0.4.21.signature.json "$apk"
+          echo '463dfc024462f0059627cf2baa489315c5a2271f1756c7c7d3ab792b3271b755  Muse-v0.4.21.apk' | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > verification
+          cat verification
+          grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb' verification
+          "$sdk/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='45' versionName='0.4.21'" metadata
+          if grep -q 'application-debuggable' metadata; then exit 1; fi
+          unzip -l "$apk" | grep assets/dexopt/baseline.prof
+          gh release download v0.4.20 -p Muse-v0.4.20.apk
+          echo '6f25d1432beff9ea49ae4012d13f20be24c9b06bac65b3be63866638fb43c0b1  Muse-v0.4.20.apk' | sha256sum -c -
+          "$sdk/apksigner" verify --print-certs Muse-v0.4.20.apk | grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb'
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          ffmpeg -loglevel error -f lavfi -i anullsrc=r=44100:cl=stereo -t 90 -c:a alac -metadata title="First fixture" -metadata artist="Muse Test" -metadata album="Alpha Album" alac.m4a
+      - name: Test in-place upgrade on Android 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb install -g Muse-v0.4.20.apk
+            adb install -r Muse-v0.4.21.apk
+            adb shell dumpsys package com.yohandeku.muse | grep 'versionName=0.4.21'
+            adb shell am force-stop com.yohandeku.muse
+            python3 ci/transport-check.py
+            adb shell pidof com.yohandeku.muse
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Signed-album-captures
+          path: album-captures/
+      - name: Publish verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.21.apk
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create v0.4.21 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --title 'Muse v0.4.21 — Song deletion and artist cache' --notes 'Delete songs from the device with system confirmation. Automatically cache Apple artist photos and logos while Muse is open. Disable background lookups in Settings under Apple artist cache. Signed with the original Muse v0.4.0 certificate. Android 10+.'
+          gh release download v0.4.21 -p "$apk" -D verify
+          cmp "$apk" "verify/$apk"
+
+
+
