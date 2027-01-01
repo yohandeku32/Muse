@@ -47,7 +47,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
 class Playback : MediaSessionService() {
-    private val artworkScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+    private val serviceScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var artworkJob:Job?=null
     private var lastCover:MediaItem?=null
     private lateinit var session: MediaSession
@@ -58,11 +58,51 @@ class Playback : MediaSessionService() {
             setHandleAudioBecomingNoisy(true)
         }
         player.addListener(object:Player.Listener {
+            private var progressCheck:Job?=null
+            private var retried=false
+
+            override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) {
+                if(!playWhenReady) retried=false
+            }
+
+            override fun onIsPlayingChanged(isPlaying:Boolean) {
+                progressCheck?.cancel()
+                if(!isPlaying) return
+                // Check the engine clock, not the controller's estimated position.
+                // A pause, buffering or audio focus suppression cancels this check.
+                progressCheck=serviceScope.launch {
+                    val index=player.currentMediaItemIndex
+                    val id=player.currentMediaItem?.mediaId ?: return@launch
+                    val start=player.currentPosition
+                    fun sameTrack()=player.isPlaying && player.currentMediaItemIndex==index &&
+                        player.currentMediaItem?.mediaId==id
+                    repeat(4) {
+                        delay(500)
+                        if(!sameTrack()) return@launch
+                        if(player.currentPosition!=start) {
+                            retried=false
+                            return@launch
+                        }
+                    }
+                    if(!player.isCurrentMediaItemSeekable || retried) {
+                        player.pause()
+                        return@launch
+                    }
+                    // Flush a stalled local audio sink once, without rebuilding the queue.
+                    retried=true
+                    android.util.Log.w("MusePlayback","Clock stalled after resume, refreshing audio at current position")
+                    // stop() retains the playlist and position. Preparing again
+                    // recreates the audio output even if a same-position seek is ignored.
+                    player.stop()
+                    if(player.playWhenReady) player.prepare()
+                }
+            }
+
             override fun onMediaItemTransition(item:MediaItem?,reason:Int) {
                 artworkJob?.cancel()
                 val previous=lastCover
                 if(item==null || item.mediaMetadata.artworkData!=null) return
-                artworkJob=artworkScope.launch {
+                artworkJob=serviceScope.launch {
                     val bytes=withContext(artIO) {
                         try {
                             val cover=contentResolver.loadThumbnail(Uri.parse(item.mediaId),Size(384,384),null)
@@ -93,7 +133,7 @@ class Playback : MediaSessionService() {
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
     override fun onDestroy() {
-        artworkScope.cancel()
+        serviceScope.cancel()
         session.player.release()
         session.release()
         super.onDestroy()
@@ -693,7 +733,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         cancelSkip()
         if(!p.isConnected || p.mediaItemCount==0) return
         // Toggle the current controller request, never the last rendered icon.
-        val wait=taps.tap(SystemClock.uptimeMillis(),p.wantsPlayback())
+        val wait=taps.tap(SystemClock.uptimeMillis(),p.wantsPlayback() && p.playbackSuppressionReason==Player.PLAYBACK_SUPPRESSION_REASON_NONE)
         showPause=taps.target
         if(pendingTap?.isActive==true) return
         pendingTap=scope.launch(start=CoroutineStart.UNDISPATCHED) {
@@ -713,7 +753,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 PlaybackAction.PAUSE -> p.pause()
                 PlaybackAction.NONE -> if(target) p.play() else p.pause()
             }
-            showPause=p.wantsPlayback()
+            showPause=p.wantsPlayback() && p.playbackSuppressionReason==Player.PLAYBACK_SUPPRESSION_REASON_NONE
         }
     }
     fun select(i:Int) {
@@ -758,7 +798,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val listener = object:Player.Listener {
             override fun onEvents(player:Player,events:Player.Events) {
                 if(!taps.pending && (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
-                    events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))) showPause=p.wantsPlayback()
+                    events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+                    events.contains(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED))) {
+                    showPause=p.wantsPlayback() && p.playbackSuppressionReason==Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                }
             }
             override fun onIsPlayingChanged(isPlaying:Boolean) { playing=isPlaying }
             override fun onPlaybackStateChanged(state:Int) {
