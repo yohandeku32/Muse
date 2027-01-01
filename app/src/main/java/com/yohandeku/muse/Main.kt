@@ -1253,13 +1253,12 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
 
         if(!closed) CompositionLocalProvider(LocalContentColor provides ink) {
             // Offset children do not contribute their offsets to Box measurement.
-            // Reserve the full seek and transport bounds before applying opacity.
+            // Reserve the full seek and transport bounds before translating the group.
             val travel=height-controlsY+32.dp
             Box(Modifier.fillMaxWidth().height(250.dp-130.dp*q).padding(horizontal=22.dp)
                 .graphicsLayer {
                     val progress=open.value.coerceIn(0f,1f)
                     translationY=(controlsY+(1-progress)*travel-12.dp*(1-q)).toPx()
-                    alpha=(progress/.35f).coerceIn(0f,1f)
                 }) {
                 // One row follows the drag all the way into the compact header.
                 val t = q*q*(3f-2f*q)
