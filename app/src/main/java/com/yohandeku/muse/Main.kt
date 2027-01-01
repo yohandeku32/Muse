@@ -60,9 +60,35 @@ class Playback : MediaSessionService() {
         player.addListener(object:Player.Listener {
             private var progressCheck:Job?=null
             private var retried=false
+            private var outputRetry:Job?=null
+
+            override fun onPlayerError(error:PlaybackException) {
+                progressCheck?.cancel()
+                outputRetry?.cancel()
+                val index=player.currentMediaItemIndex
+                val id=player.currentMediaItem?.mediaId ?: return
+                android.util.Log.e("MusePlayback",
+                    "error=${error.errorCodeName} code=${error.errorCode} cause=${error.cause?.javaClass?.simpleName} position=${player.currentPosition}")
+                if(!retryOutput(error.errorCode,player.playWhenReady,retried)) return
+                // The failed renderer is torn down after this callback. Don't
+                // replace the queue or request play while the sink is closing.
+                retried=true
+                outputRetry=serviceScope.launch {
+                    delay(300)
+                    if(player.currentMediaItemIndex==index && player.currentMediaItem?.mediaId==id &&
+                        player.playWhenReady && player.playbackState==Player.STATE_IDLE &&
+                        player.playerError===error &&
+                        player.playbackSuppressionReason==Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                        player.prepare()
+                    }
+                }
+            }
 
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) {
-                if(!playWhenReady) retried=false
+                if(!playWhenReady) {
+                    outputRetry?.cancel()
+                    retried=false
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying:Boolean) {
@@ -99,6 +125,8 @@ class Playback : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(item:MediaItem?,reason:Int) {
+                outputRetry?.cancel()
+                retried=false
                 artworkJob?.cancel()
                 val previous=lastCover
                 if(item==null || item.mediaMetadata.artworkData!=null) return
@@ -795,6 +823,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val existing = (0 until p.mediaItemCount).mapNotNull { map[p.getMediaItemAt(it).mediaId] }
         if(existing.isNotEmpty() && existing.size==p.mediaItemCount) queue=existing
         else p.setMediaItems(queue.map { it.item() },0,0L)
+        var errorNotice:Job?=null
         val listener = object:Player.Listener {
             override fun onEvents(player:Player,events:Player.Events) {
                 if(!taps.pending && (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
@@ -822,15 +851,30 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 index=p.currentMediaItemIndex.coerceIn(queue.indices)
             }
             override fun onPlayerError(error:PlaybackException) {
+                val pausing=taps.pending && !taps.target
                 pendingTap?.cancel()
                 taps.reset()
                 showPause=false
-                android.widget.Toast.makeText(context,"Couldn’t play this song",0).show()
+                errorNotice?.cancel()
+                if(pausing) {
+                    p.pause()
+                    return
+                }
+                val failedIndex=p.currentMediaItemIndex
+                val failedId=p.currentMediaItem?.mediaId
+                errorNotice=scope.launch {
+                    if(retryOutput(error.errorCode,true,false)) delay(850)
+                    if(!p.isConnected || p.currentMediaItemIndex!=failedIndex ||
+                        p.currentMediaItem?.mediaId!=failedId || p.playerError==null) return@launch
+                    val name=error.errorCodeName.removePrefix("ERROR_CODE_").replace('_',' ')
+                    android.widget.Toast.makeText(context,"Playback error ${error.errorCode} · $name",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
             }
         }
         index=p.currentMediaItemIndex.coerceIn(queue.indices)
         p.addListener(listener)
-        onDispose { cancelSkip(); pendingTap?.cancel(); p.removeListener(listener) }
+        onDispose { errorNotice?.cancel(); cancelSkip(); pendingTap?.cancel(); p.removeListener(listener) }
     }
     // Playback drives button skips immediately. Only an actual drag can seek from the pager.
     var userPaging by remember { mutableStateOf(false) }
