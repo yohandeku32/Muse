@@ -70,6 +70,7 @@ jobs:
                                   injected=true
                                   serviceScope.launch {
                                       delay(4000)
+                                      if(player.playWhenReady) { injected=false; return@launch }
                                       if(!player.playWhenReady) player.createMessage { _,_ ->
                                           throw androidx.media3.exoplayer.ExoPlaybackException.createForUnexpected(
                                               IllegalStateException("Test paused reclaim"),4006)
