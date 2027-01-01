@@ -25,6 +25,11 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalUriHandler
 
 internal fun artistId(name:String)=name.trim().lowercase(Locale.ROOT)
 private data class Artist(val id:String,val songs:List<Song>) {
@@ -36,15 +41,28 @@ private val portraits=object:android.util.LruCache<String,Bitmap>(8192) {
     override fun sizeOf(key:String,value:Bitmap)=value.byteCount/1024
 }
 
-@Composable private fun Banner(artist:Artist,modifier:Modifier,revision:Int=0) {
-    val context=LocalContext.current
-    val file=remember(artist.id) { File(context.filesDir,artist.photoName) }
-    val portrait by produceState(portraits.get(artist.id),artist.id,revision) {
-        if(value==null || revision>0) value=withContext(Dispatchers.IO) {
-            if(!file.exists()) null else BitmapFactory.decodeFile(file.path)?.also { portraits.put(artist.id,it) }
+// Bound concurrent network requests; fast flings skip the lookup entirely.
+private val artistRequests=Semaphore(2)
+@Composable private fun artistPhoto(artist:Artist,revision:Int=0,detail:Boolean=false):Bitmap? {
+    val context=LocalContext.current.applicationContext
+    val photo by produceState(portraits.get(artist.id) ?: AppleArtistPortraitLoader.cached(artist.name),
+        artist.id,revision,detail) {
+        val custom=portraits.get(artist.id) ?: withContext(Dispatchers.IO) {
+            val file=File(context.filesDir,artist.photoName)
+            if(file.exists()) BitmapFactory.decodeFile(file.path)?.also { portraits.put(artist.id,it) } else null
+        }
+        if(custom!=null) { value=custom;return@produceState }
+        value=AppleArtistPortraitLoader.cached(artist.name)
+        if(value==null) {
+            if(!detail) delay(160)
+            value=artistRequests.withPermit { AppleArtistPortraitLoader.load(context,artist.name) }
         }
     }
-    val image=portrait ?: cover(artist.songs.first(),420)
+    return photo
+}
+
+@Composable private fun Banner(artist:Artist,modifier:Modifier) {
+    val image=artistPhoto(artist)
     val color by produceState(Color(0xff343640),image) {
         if(image!=null) value=withContext(Dispatchers.Default) {
             lerp(analyzeCover(image,cache=false).accent,Color.Black,.55f)
@@ -64,7 +82,7 @@ private val portraits=object:android.util.LruCache<String,Bitmap>(8192) {
     }
 }
 
-@Composable private fun ArtistHeader(artist:Artist) {
+@Composable private fun ArtistHeader(artist:Artist,back:()->Unit,play:()->Unit,shuffle:()->Unit) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
@@ -101,15 +119,71 @@ private val portraits=object:android.util.LruCache<String,Bitmap>(8192) {
         }
     }
     val picker=rememberLauncherForActivityResult(GetContent()) { if(it!=null) save(it) }
-    Banner(artist,Modifier.padding(horizontal=14.dp).fillMaxWidth().height(154.dp).clip(RoundedCornerShape(18.dp)),revision)
-    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
-        TextButton(enabled=!saving,onClick={picker.launch("image/*")}) { Text("Choose photo") }
-        TextButton(enabled=!saving,onClick={save(null)}) { Text("Use album art") }
+    val image=artistPhoto(artist,revision,true)
+    val logo by produceState(ArtistLogoLoader.cached(artist.name),artist.name) {
+        value=try { artistRequests.withPermit { ArtistLogoLoader.load(context.applicationContext,artist.name) } }
+        catch(e:CancellationException) { throw e }
+        catch(_:Exception) { null }
     }
+    val shade by produceState(Color(0xff242730),image) {
+        value=if(image==null) Color(0xff242730) else withContext(Dispatchers.Default) {
+            lerp(analyzeCover(image,cache=false).accent,Color.Black,.64f)
+        }
+    }
+    var menu by remember { mutableStateOf(false) }
+    val browser=LocalUriHandler.current
+    Box(Modifier.fillMaxWidth().heightIn(min=360.dp,max=530.dp).aspectRatio(.91f).background(shade)) {
+        if(image!=null) Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),alignment=Alignment.TopCenter,
+            contentScale=ContentScale.Crop)
+        else Icon(Icons.Rounded.Person,null,Modifier.align(Alignment.TopCenter).padding(top=68.dp).size(128.dp),
+            tint=Color.White.copy(.16f))
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            0f to Color.Black.copy(.26f),.25f to Color.Transparent,.46f to Color.Transparent,
+            .77f to shade.copy(.95f),1f to shade)))
+        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=10.dp),Arrangement.SpaceBetween) {
+            Box(Modifier.background(Color.Black.copy(.42f),CircleShape)) { Action(Icons.Rounded.ArrowBack,"Back",back) }
+            Box(Modifier.background(Color.Black.copy(.42f),CircleShape)) {
+                Action(Icons.Rounded.MoreHoriz,"Artist options") { menu=true }
+                DropdownMenu(menu,{menu=false}) {
+                    DropdownMenuItem(text={Text("Choose photo")},enabled=!saving,onClick={
+                        menu=false;picker.launch("image/*")
+                    })
+                    DropdownMenuItem(text={Text("Use Apple Music photo")},enabled=!saving,onClick={menu=false;save(null)})
+                    logo?.let { mark ->
+                        DropdownMenuItem(text={Text("View on Apple Music")},onClick={
+                            menu=false;runCatching { browser.openUri(mark.sourceUrl) }
+                        })
+                    }
+                }
+            }
+        }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=20.dp,vertical=18.dp),
+            horizontalAlignment=Alignment.CenterHorizontally) {
+            val mark=logo
+            Box(Modifier.height(82.dp).fillMaxWidth(),Alignment.Center) {
+                if(mark!=null) Image(mark.bitmap.asImageBitmap(),artist.name,Modifier.fillMaxWidth(.85f).fillMaxHeight(),
+                    colorFilter=ColorFilter.tint(Color.White),contentScale=ContentScale.Fit)
+                else Text(artist.name,fontWeight=FontWeight.Bold,fontSize=32.sp,lineHeight=36.sp,
+                    maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                Button(onClick=play,colors=ButtonDefaults.buttonColors(containerColor=Color.White,contentColor=Color.Black),
+                    modifier=Modifier.height(52.dp)) {
+                    Icon(Icons.Rounded.PlayArrow,null)
+                    Text("Play",Modifier.padding(horizontal=6.dp),fontWeight=FontWeight.Bold)
+                }
+                IconButton(onClick=shuffle,modifier=Modifier.size(52.dp).background(Color.White.copy(.16f),CircleShape)) {
+                    Icon(Icons.Rounded.Shuffle,"Shuffle artist")
+                }
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(24.dp).background(Brush.verticalGradient(listOf(shade,Color.Transparent))))
 }
 
 @Composable internal fun ArtistIndex(library:List<Song>,selected:String?,scroll:LazyListState,bottom:Dp,
-    current:Song,playing:Boolean,revision:Int,liked:(Song)->Boolean,open:(String)->Unit,
+    current:Song,playing:Boolean,revision:Int,liked:(Song)->Boolean,open:(String)->Unit,back:()->Unit,openAlbum:(Song)->Unit,
     play:(Int,List<Song>)->Unit,options:(Song)->Unit) {
     val artists by produceState<List<Artist>>(emptyList(),library) {
         value=withContext(Dispatchers.Default) {
@@ -121,6 +195,10 @@ private val portraits=object:android.util.LruCache<String,Bitmap>(8192) {
         return
     }
     val detail=remember(artists,selected) { if(selected==null) null else artists.firstOrNull { it.id==selected } }
+    if(detail==null && selected!=null) {
+        TextButton(onClick=back) { Text("Back to artists") }
+        return
+    }
     if(detail==null) LazyColumn(Modifier.fillMaxSize(),state=scroll,
         contentPadding=PaddingValues(start=14.dp,end=14.dp,top=4.dp,bottom=bottom),
         verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -129,8 +207,31 @@ private val portraits=object:android.util.LruCache<String,Bitmap>(8192) {
                 .clip(RoundedCornerShape(18.dp)).clickable { open(artist.id) })
         }
     } else key(detail.id) {
+        val rememberedAlbums by produceState<List<AlbumCollection>>(emptyList(),detail) {
+            value=withContext(Dispatchers.Default) { collectAlbums(detail.songs,AlbumOrder.RECENT) }
+        }
         LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom)) {
-            item { ArtistHeader(detail) }
+            item {
+                ArtistHeader(detail,back,{play(0,detail.songs)},{play(0,detail.songs.shuffled())})
+            }
+            val albums=rememberedAlbums
+            if(albums.size>1) item {
+                Text("Albums",Modifier.padding(horizontal=16.dp),fontWeight=FontWeight.Bold,fontSize=21.sp)
+                LazyRow(contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    items(albums,key={it.key}) { album ->
+                        Column(Modifier.width(112.dp).clickable { openAlbum(album.cover) }) {
+                            Art(album.cover,Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)))
+                            Text(album.title,Modifier.padding(top=6.dp),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text("Songs",Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.Bold)
+                    Text(detail.count,color=Color.LightGray,fontSize=13.sp)
+                }
+            }
             itemsIndexed(detail.songs,key={_,s->s.uri.toString()}) { i,s ->
                 val favorite=remember(s.uri,revision) { liked(s) }
                 TrackRow(s,i==0,i==detail.songs.lastIndex,current==s && playing,favorite,
