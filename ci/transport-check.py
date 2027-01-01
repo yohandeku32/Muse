@@ -1,5 +1,8 @@
 from pathlib import Path
-exec(Path('ci/album-smoke.py').read_text().split('tap("Albums")')[0])
+setup=Path('ci/album-smoke.py').read_text().split('tap("Albums")')[0]
+if Path("alac.m4a").exists():
+    setup=setup.replace('    dest="/sdcard/Music/"+file','    if i==0: file="alac.m4a"\n    dest="/sdcard/Music/"+file')
+exec(setup)
 tap("Songs")
 wait_for("Sort songs")
 tap("First fixture")
@@ -75,6 +78,10 @@ wait_for("Copy log")
 report=" ".join(labels(dump()))
 assert "TAP play=" in report and "PLAYING" in report
 assert "content://" not in report and "First fixture" not in report
+if Path("alac.m4a").exists():
+    assert "AUDIO decoder=ffmpeg" in report,report[:1500]
+    assert "ERROR 4006" not in report
+    print("ALAC software playback verified",flush=True)
 snapshot("playback-log")
 tap("Copy log")
 wait_for("Copied")

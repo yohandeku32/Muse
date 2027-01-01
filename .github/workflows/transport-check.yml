@@ -1,7 +1,7 @@
 name: Player drag and transport regression
 on:
   push:
-    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open, fix/codec-reclaimed]
+    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open, fix/codec-reclaimed, fix/alac-software]
 permissions:
   contents: read
 jobs:
@@ -50,6 +50,12 @@ jobs:
           print("Reclaim retry passed",elapsed_before_taps,flush=True)
           snapshot("playback-log")''').replace('for count,playing in','elapsed_before_taps=elapsed()\nfor count,playing in'))
           PY
+      - name: Prepare silent ALAC fixture
+        if: github.ref == 'refs/heads/fix/alac-software'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          ffmpeg -loglevel error -f lavfi -i anullsrc=r=44100:cl=stereo -t 90 -c:a alac -metadata title="First fixture" -metadata artist="Muse Test" -metadata album="Alpha Album" alac.m4a
       - run: gradle :app:assembleDebug :app:testDebugUnitTest
       - run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2

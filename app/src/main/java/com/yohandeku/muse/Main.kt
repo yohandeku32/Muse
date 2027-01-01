@@ -105,13 +105,21 @@ class Playback : MediaSessionService() {
             LocalAudioSource(contentResolver,defaults.createDataSource())
         }
         val reclaimedCodec=java.util.concurrent.atomic.AtomicReference<String?>(null)
+        // Keep the standard renderer first for every other format.
+        val softwareAlac=androidx.media3.decoder.ffmpeg.FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_ALAC)
+        PlaybackLog.record("ALAC softwareAvailable=$softwareAlac")
         val renderers=androidx.media3.exoplayer.DefaultRenderersFactory(this)
+            .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
             .setMediaCodecSelector { mime,secure,tunneling ->
                 val available=androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT
                     .getDecoderInfos(mime,secure,tunneling)
                 val failed=reclaimedCodec.get()
-                if(failed==null || !mime.startsWith("audio/")) available
+                if(softwareAlac && mime==MimeTypes.AUDIO_ALAC && !secure && !tunneling &&
+                    available.any { it.name.equals("c2.mtk.alac.decoder",ignoreCase=true) }) {
+                    PlaybackLog.record("ALAC bypass c2.mtk.alac.decoder")
+                    emptyList()
+                } else if(failed==null || !mime.startsWith("audio/")) available
                 else available.sortedBy { when {
                     it.name==failed -> 2
                     it.softwareOnly -> 0

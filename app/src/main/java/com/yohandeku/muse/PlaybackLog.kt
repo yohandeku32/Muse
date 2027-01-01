@@ -43,6 +43,13 @@ internal object PlaybackLog {
             } finally { previous.uncaughtException(thread,error) }
         }
         record("START "+header())
+        if(Build.VERSION.SDK_INT>=30) scope.launch {
+            runCatching {
+                val manager=context.applicationContext.getSystemService(android.app.ActivityManager::class.java)
+                val exit=manager?.getHistoricalProcessExitReasons(null,0,1)?.firstOrNull()
+                if(exit!=null) record("PREVIOUS_EXIT timeMs=${exit.timestamp} reason=${exit.reason} status=${exit.status}")
+            }
+        }
     }
 
     fun record(event:String,p:Player?=null,error:Throwable?=null) {

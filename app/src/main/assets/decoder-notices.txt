@@ -1,0 +1,7 @@
+Muse uses the AndroidX Media3 FFmpeg audio extension packaged by Jellyfin.
+Artifact: org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1
+Source, build scripts and notices:
+https://github.com/jellyfin/jellyfin-androidx-media/tree/v1.5.0+1
+https://github.com/androidx/media/tree/df887a942222914836081f868067960eb0149547/libraries/decoder_ffmpeg
+https://github.com/FFmpeg/FFmpeg/tree/b98349b2055a93b2a22381bc1a4c09c229f2b3cb
+FFmpeg is developed by the FFmpeg developers. See the corresponding source for license and copyright notices.
