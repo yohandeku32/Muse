@@ -66,3 +66,23 @@ for burst in [[play]*30,[nxt,play,prev,play]*8,[nxt,prev]*12]:
 snapshot("after")
 assert "FATAL EXCEPTION" not in shell("logcat -b crash -d --pid="+pid)
 print("86 transport taps completed in one process")
+
+shell("input keyevent 4")
+wait_for("Sort songs")
+tap("Settings")
+tap("Playback log")
+wait_for("Copy log")
+report=" ".join(labels(dump()))
+assert "TAP play=" in report and "PLAYING" in report
+assert "content://" not in report and "First fixture" not in report
+snapshot("playback-log")
+tap("Copy log")
+wait_for("Copied")
+tap("Refresh")
+wait_for("Copy log")
+tap("Clear")
+tap("Clear log")
+assert "No events" in " ".join(labels(dump()))
+tap("Close")
+wait_for("Sort songs")
+print("Playback log copy, refresh, clear passed")
