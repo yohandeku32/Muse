@@ -19,7 +19,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -366,20 +365,12 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
 
 @Composable
 private fun Modifier.playbackBounce(source: MutableInteractionSource): Modifier {
-    val scale = remember { Animatable(1f, visibilityThreshold = .001f) }
-    LaunchedEffect(source) {
-        source.interactions.collectLatest { event ->
-            when (event) {
-                is PressInteraction.Press -> scale.animateTo(.945f, tween(75, easing = FastOutSlowInEasing))
-                is PressInteraction.Release -> {
-                    // Even a tap shorter than a frame gets a small compression.
-                    if (scale.value > .965f) scale.animateTo(.965f, tween(45))
-                    scale.animateTo(1f, spring(dampingRatio = .54f, stiffness = 520f), initialVelocity = 0f)
-                }
-                else -> scale.animateTo(1f, spring(dampingRatio = 1f, stiffness = 600f))
-            }
-        }
-    }
+    val pressed by source.collectIsPressedAsState()
+    val scale = animateFloatAsState(
+        targetValue=if(pressed) .945f else 1f,
+        animationSpec=if(pressed) tween(75) else spring(dampingRatio=.62f,stiffness=520f),
+        label="Playback press"
+    )
     return graphicsLayer { scaleX = scale.value; scaleY = scale.value }
 }
 
@@ -701,12 +692,16 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     fun toggle() {
         cancelSkip()
         if(!p.isConnected) return
-        val wait=taps.tap(SystemClock.uptimeMillis(),p.wantsPlayback())
+        val wait=taps.tap(SystemClock.uptimeMillis(),showPause)
         showPause=taps.target
         // One main-thread job per window. Never cancel or restart it on another tap.
         if(pendingTap?.isActive==true) return
         pendingTap=scope.launch(start=CoroutineStart.UNDISPATCHED) {
-            if(wait>0L) delay(wait)
+            if(wait>0L) {
+                delay(wait)
+                // Drain a burst before issuing another audio focus change.
+                delay(70)
+            }
             if(!taps.pending || !p.isConnected) { taps.reset(); showPause=p.wantsPlayback(); return@launch }
             val target=taps.consume(SystemClock.uptimeMillis())
             when(playbackAction(p.playbackState,p.playWhenReady,target)) {
@@ -714,10 +709,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 PlaybackAction.RESTART -> { p.seekToDefaultPosition(); p.prepare(); p.play() }
                 PlaybackAction.PLAY -> p.play()
                 PlaybackAction.PAUSE -> p.pause()
-                PlaybackAction.NONE -> {
-                    // A remote controller can still be reporting the previous command.
-                    if(target) p.play() else p.pause()
-                }
+                PlaybackAction.NONE -> Unit
             }
         }
     }
@@ -734,23 +726,24 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     fun move(step:Int) {
         val dest=skipTarget(if(skipIndex>=0) skipIndex else p.currentMediaItemIndex,
             step,queue.size,repeat==Player.REPEAT_MODE_ALL)
-        if(dest<0) {
-            if(step<0) p.seekTo(0)
-            return
-        }
+        if(!p.isConnected || dest>=p.mediaItemCount) return
+        if(dest<0 && (step>=0 || skipIndex>=0)) return
+        val targetIndex=dest.coerceAtLeast(0)
         pendingTap?.cancel()
         taps.reset()
         skipJob?.cancel()
         val now=SystemClock.uptimeMillis()
         val fast=now-lastSkip<140L
         lastSkip=now
-        if(!fast) select(dest) else {
-            skipIndex=dest
+        if(!fast) {
+            if(dest<0) p.seekTo(0) else select(targetIndex)
+        } else {
+            skipIndex=targetIndex
             skipJob=scope.launch {
                 delay(105)
                 skipIndex=-1
                 skipJob=null
-                select(dest)
+                if(dest<0) { if(p.isConnected) p.seekTo(0) } else select(targetIndex)
             }
         }
     }
@@ -1259,7 +1252,14 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
 
         if(!closed) CompositionLocalProvider(LocalContentColor provides ink) {
-            Box(Modifier.offset { IntOffset(0,(controlsY+(1-open.value)*(height-controlsY+32.dp)-12.dp*(1-q)).roundToPx()) }.fillMaxWidth().padding(horizontal=22.dp).graphicsLayer { alpha=open.value.coerceIn(0f,1f) }) {
+            // Offset children do not contribute their offsets to Box measurement.
+            // Reserve the full seek and transport bounds before translating the group.
+            val travel=height-controlsY+32.dp
+            Box(Modifier.fillMaxWidth().height(250.dp-130.dp*q).padding(horizontal=22.dp)
+                .graphicsLayer {
+                    val progress=open.value.coerceIn(0f,1f)
+                    translationY=(controlsY+(1-progress)*travel-12.dp*(1-q)).toPx()
+                }) {
                 // One row follows the drag all the way into the compact header.
                 val t = q*q*(3f-2f*q)
                 val reserve = (t / .72f).coerceIn(0f,1f)
@@ -1298,7 +1298,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     }
                 }
             }
-            // Keep playback geometry fixed. Move only the collapsed queue edge down.
+            // Move the queue with the buttons so it cannot cover them mid-drag.
             val peek=bar-14.dp
             val sheetTint=ink.copy(alpha=if(lightCover) .09f else .115f)
             val queueTravel=with(LocalDensity.current) { (panelH-peek).toPx().coerceAtLeast(1f) }
@@ -1307,7 +1307,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             },Orientation.Vertical,onDragStopped={ v ->
                 up=sheet.release(v/density,queueTravel/density)
             })
-            Column(Modifier.offset { IntOffset(0,(height-(peek+(panelH-peek)*sheet.value)*open.value).roundToPx()) }.fillMaxWidth()
+            Column(Modifier.offset { IntOffset(0,(height-peek-(panelH-peek)*q+(1-open.value)*travel).roundToPx()) }.fillMaxWidth()
                 .height(maxOf(panelH,peek))
                 .graphicsLayer { alpha=open.value.coerceIn(0f,1f) }
                 .clip(RoundedCornerShape(topStart=28.dp,topEnd=28.dp))
