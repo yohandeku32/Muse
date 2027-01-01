@@ -23,6 +23,7 @@ internal data class ArtistLogo(val bitmap: Bitmap, val sourceUrl: String)
 
 internal object ArtistLogoLoader {
     private val store = AppleArtistLogoStore()
+    fun saved(context:Context,name:String)=store.saved(context,name)
     fun ready(context:Context,name:String)=store.hasPrefetched(context,name)
 
     fun cached(name: String): ArtistLogo? = store.cached(name)
@@ -40,6 +41,8 @@ internal class AppleArtistLogoStore(
     private val locks = Array(64) { Mutex() }
 
     fun cached(name: String): ArtistLogo? = logos.get(key(name, appleArtistWordmarkStorefront()))
+
+    fun saved(context:Context,name:String)=imageFile(context,key(name,appleArtistWordmarkStorefront())).length()>0
 
     fun hasPrefetched(context: Context, name: String): Boolean {
         if (cached(name) != null) return true
@@ -136,7 +139,6 @@ internal class AppleArtistLogoStore(
                 throw error
             }
             file.setLastModified(clock())
-            trim(file, "logo")
         }
     }
 
@@ -147,14 +149,7 @@ internal class AppleArtistLogoStore(
         runCatching {
             file.parentFile?.mkdirs()
             file.writeText((clock() + ttl).toString())
-            trim(file, "miss")
         }
-    }
-
-    private fun trim(file: File, extension: String) {
-        file.parentFile?.listFiles { candidate -> candidate.extension == extension }
-            ?.sortedByDescending(File::lastModified)?.drop(APPLE_ARTIST_PREFETCH_LIMIT)
-            ?.forEach(File::delete)
     }
 
     private fun decode(bytes: ByteArray): Bitmap? {

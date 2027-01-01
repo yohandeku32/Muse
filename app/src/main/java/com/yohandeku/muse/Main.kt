@@ -874,7 +874,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("muse",0) }
     var prefetch by remember { mutableStateOf(prefs.getBoolean("artistPrefetch",true)) }
-    PrefetchArtists(library,prefetch)
+    val artistProgress=PrefetchArtists(library,prefetch)
     var queue by remember { mutableStateOf(library) }
     var index by remember { mutableIntStateOf(0) }
     var playing by remember(p) { mutableStateOf(p.isPlaying) }
@@ -1335,34 +1335,20 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         },"Share album"))
                     }
                     Action(if(albumPage) Icons.Rounded.MoreHoriz else Icons.Rounded.Settings,if(albumPage) "Album options" else "Settings") { menu=true }
-                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
-                        if(online) Text("Online artwork search sends song titles, artists and albums to artwork.m8tec.top and Apple.",
-                            Modifier.width(252.dp).padding(horizontal=16.dp,vertical=6.dp),fontSize=12.sp,lineHeight=16.sp)
-                        DropdownMenuItem(text={ Text("Animated artwork · "+if(online) "On" else "Off") },onClick={
-                            menu=false
+                    if(menu) SettingsSheet(accent,artistProgress.value,prefetch,online,full,scanning,
+                        dismiss={menu=false},
+                        toggleCache={
+                            prefetch=!prefetch
+                            prefs.edit().putBoolean("artistPrefetch",prefetch).apply()
+                        },
+                        toggleArt={
                             if(online) {
                                 online=false
                                 prefs.edit().putBoolean("onlineArt",false).apply()
-                            } else consent=true
-                        })
-                        DropdownMenuItem(text={ Text("Apple artist cache · "+if(prefetch) "On" else "Off") },onClick={
-                            prefetch=!prefetch
-                            prefs.edit().putBoolean("artistPrefetch",prefetch).apply()
-                            menu=false
-                        })
-                        Text("Sends artist names to Apple to download photos and logos while Muse is open.",
-                            Modifier.width(252.dp).padding(horizontal=16.dp),fontSize=12.sp,lineHeight=16.sp)
-                        Text("Muse v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                            Modifier.padding(horizontal=16.dp,vertical=10.dp),fontSize=13.sp)
-                        HorizontalDivider()
-                        DropdownMenuItem(text={ Text("Playback log") },onClick={menu=false;showLog=true})
-                        DropdownMenuItem(enabled=!scanning,text={ Text(if(scanning) "Scanning…" else "Scan again") },onClick={menu=false;scan()})
-                        DropdownMenuItem(text={ Text(if(full) "Ambient" else "Immersive") },onClick={
-                            full=!full
-                            prefs.edit().putBoolean("full",full).apply()
-                            menu=false
-                        })
-                    }
+                            } else { menu=false;consent=true }
+                        },
+                        toggleMode={full=!full;prefs.edit().putBoolean("full",full).apply()},
+                        scan={menu=false;scan()},log={menu=false;showLog=true})
                 }
             }
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
