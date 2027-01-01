@@ -1,6 +1,8 @@
 package com.yohandeku.muse
 
 import android.content.*
+import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.geometry.Offset
 import android.net.Uri
 import android.os.*
 import android.provider.MediaStore
@@ -1309,12 +1311,44 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             } else select(i)
             expanded=true
         }
-        if(!opened) Column(Modifier.fillMaxSize().background(pageColor).padding(top=if(page==3 && artistKey!=null) 0.dp else top)) {
-            val albumPage=page==2 && albumKey!=null
-            if(page!=3 || artistKey==null) Row(Modifier.padding(horizontal=16.dp,vertical=if(albumPage) 3.dp else 16.dp),verticalAlignment=Alignment.CenterVertically) {
+        val threshold=with(LocalDensity.current){ 14.dp.toPx() }
+        val compact=remember(page,collection,filter,albumKey,artistKey,songOrder,query,threshold) { mutableStateOf(false) }
+        val observer=remember(compact) {
+            object:NestedScrollConnection {
+                var distance=0f
+                override fun onPostScroll(consumed:Offset,available:Offset,source:NestedScrollSource):Offset {
+                    val dy=consumed.y
+                    if(distance*dy<0f) distance=0f
+                    distance=(distance+dy).coerceIn(-threshold,threshold)
+                    if(distance<=-threshold) compact.value=true
+                    if(distance>=threshold || available.y>0f) compact.value=false
+                    return Offset.Zero
+                }
+            }
+        }
+        LaunchedEffect(expanded) { if(expanded) compact.value=false }
+        val motion=spring<Float>(dampingRatio=1f,stiffness=450f,visibilityThreshold=.001f)
+        val fold=animateFloatAsState(if(compact.value) 1f else 0f,motion,label="Dock")
+        val songsState=remember(compact) { androidx.compose.foundation.lazy.LazyListState() }
+        val scrolled by remember(songsState) { derivedStateOf {
+            songsState.firstVisibleItemIndex>0 || songsState.firstVisibleItemScrollOffset>threshold*4
+        } }
+        val heading=animateFloatAsState(if(scrolled) 1f else 0f,motion,label="Songs heading")
+        val dockWidth=(width*.82f).coerceIn(minOf(width,300.dp),460.dp)
+        val compactWidth=minOf(width-24.dp,480.dp)
+        val coverX=(width+compactWidth)/2-54.dp
+        @Composable fun Header(albumPage:Boolean) {
+            if(page!=3 || artistKey==null) Row(Modifier.graphicsLayer { if(page==1) translationY=-10.dp.toPx()*heading.value }.padding(horizontal=16.dp,vertical=if(albumPage) 3.dp else 16.dp),verticalAlignment=Alignment.CenterVertically) {
                 if(page==1) {
+                    val chip=surfaceTone(Color(0xff262626))
+                    Row(Modifier.clip(CircleShape).background(chip),verticalAlignment=Alignment.CenterVertically) {
                     IconButton(onClick={leaveSongs()},modifier=Modifier.size(44.dp).background(surfaceTone(Color(0xff262626)),CircleShape)) {
                         Icon(Icons.Rounded.ArrowBack,"Back")
+                    }
+                    Text("Songs",Modifier.clipToBounds().layout { m,c ->
+                        val label=m.measure(c)
+                        layout((label.width*heading.value).toInt(),label.height) { label.placeRelative(0,0) }
+                    }.padding(end=14.dp),maxLines=1,fontSize=15.sp)
                     }
                     Spacer(Modifier.weight(1f))
                     if(filter==null) SongSortButton(songOrder) { next ->
@@ -1366,6 +1400,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         scan={menu=false;scan()},log={menu=false;showLog=true})
                 }
             }
+        }
+        if(!opened) Column(Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).padding(top=if(page==3 && artistKey!=null) 0.dp else top)) {
+            val albumPage=page==2 && albumKey!=null
+            if(page!=1) Header(albumPage)
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Songs, albums, artists")},singleLine=true,shape=CircleShape)
             if(page==3) {
@@ -1396,7 +1434,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     else Text("Album not available",color=secondaryText)
                 }
             } else key(page,collection,filter,songOrder) {
-                LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom+152.dp)) {
+                LazyColumn(Modifier.fillMaxSize(),state=if(page==1) songsState else rememberLazyListState(),contentPadding=PaddingValues(top=if(page==1) 80.dp else 0.dp,bottom=bottom+152.dp)) {
                     if(page==1) item(key="song-heading") {
                         Text(filter?.title ?: "Songs",Modifier.padding(start=20.dp,end=20.dp,bottom=20.dp),
                             fontSize=33.sp,lineHeight=39.sp,letterSpacing=(-.7).sp,fontWeight=FontWeight.Bold,
@@ -1454,7 +1492,14 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
-        if(navVisible) MuseTabs(page,tabs,icons,Modifier.align(Alignment.BottomCenter).width((width*.82f).coerceIn(minOf(width,300.dp),460.dp))
+        if(!opened && page==1) Box(Modifier.padding(top=top)) { Header(false) }
+        if(navVisible) MuseTabs(page,tabs,icons,fold,Modifier.align(Alignment.BottomCenter)
+            .layout { m,c ->
+                val t=fold.value
+                val w=(dockWidth+(compactWidth-68.dp-dockWidth)*t).roundToPx()
+                val child=m.measure(c.copy(minWidth=w,maxWidth=w))
+                layout(w,child.height) { child.placeRelative((-34).dp.times(t).roundToPx(),0) }
+            }
             .offset(y=-bottom-4.dp).graphicsLayer { translationY=(bottom+76.dp).toPx()*(open.value/.24f).coerceIn(0f,1f) }.height(60.dp)
             .clip(CircleShape).background(surfaceTone(Color(0xff212122),Color(0xffe2e2e9))).padding(6.dp)) { i ->
             if(i==3) artistKey=null
@@ -1503,29 +1548,32 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 (pager.currentPage-low+pager.currentPageOffsetFraction).coerceIn(0f,1f)
             }
         }
-        if(!opened) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
-            .then(slide)
-            .graphicsLayer {
-                translationY=-76.dp.toPx()*open.value
-                alpha=(1f-open.value/.24f).coerceIn(0f,1f)
-            }.clip(CircleShape)
-            .then(if(LocalLight.current) Modifier.border(1.dp,Color.Black.copy(.10f),CircleShape) else Modifier)
-            .background(Brush.horizontalGradient(listOf(surfaceTone(lerp(dark,tint,.12f),lerp(Color.White,accent,.14f)),surfaceTone(dark,lerp(Color.White,accent,.065f)))))
-            .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end=10.dp)) {
-                Text(song.title,Modifier.songScroll(),fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(song.artist,Modifier.songScroll(),fontSize=13.sp,lineHeight=17.sp,color=surfaceTone(tint,Color(0xff4a4951)),maxLines=1,overflow=TextOverflow.Ellipsis)
-                val progress=produceState(0f,song,playing,p) {
+                val trackProgress=produceState(0f,song,playing,p) {
                     do {
                         value=(p.currentPosition.toFloat()/p.duration.coerceAtLeast(1L)).coerceIn(0f,1f)
                         delay(400)
                     } while(playing)
                 }
+        val bubble by remember(fold) { derivedStateOf { fold.value>.97f } }
+        if(!opened && !bubble) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
+            .graphicsLayer {
+                val t=fold.value
+                transformOrigin=TransformOrigin(1f,.5f)
+                translationY=70.dp.toPx()*t-76.dp.toPx()*open.value
+                translationX=(coverX+24.dp-width+14.dp).toPx()*t+32.dp.toPx()*t
+                scaleX=1f-t*(1f-size.height/size.width)
+                alpha=(1f-open.value/.24f).coerceIn(0f,1f)*(1f-t*1.3f).coerceIn(0f,1f)
+            }.then(slide).clip(CircleShape)
+            .background(surfaceTone(Color(0xff29292b),Color(0xffe2e2e9)))
+            .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end=10.dp)) {
+                Text(song.title,Modifier.songScroll(),fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(song.artist,Modifier.songScroll(),fontSize=13.sp,lineHeight=17.sp,color=surfaceTone(tint,Color(0xff4a4951)),maxLines=1,overflow=TextOverflow.Ellipsis)
                 Spacer(Modifier.height(5.dp))
                 val miniInk=surfaceTone(tint,dark)
                 Canvas(Modifier.fillMaxWidth().height(4.dp)) {
                     val radius=size.height/2
-                    val end=radius+(size.width-size.height).coerceAtLeast(0f)*progress.value
+                    val end=radius+(size.width-size.height).coerceAtLeast(0f)*trackProgress.value
                     val start=androidx.compose.ui.geometry.Offset(radius,radius)
                     drawLine(miniInk.copy(.23f),start,androidx.compose.ui.geometry.Offset(size.width-radius,radius),size.height,StrokeCap.Round)
                     drawLine(miniInk,start,androidx.compose.ui.geometry.Offset(end,radius),size.height,StrokeCap.Round)
@@ -1576,11 +1624,19 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 val w=48.dp+(displayWidth-48.dp)*progress
                 scaleX=w/48.dp
                 scaleY=scaleX
-                translationX=((-26).dp*progress+(width-w)/2*progress).toPx()
-                translationY=((targetY-miniY-8.dp)*progress).toPx()
+                val shift=fold.value*(1f-progress)
+                translationX=((coverX-26.dp)*shift+(-26).dp*progress+(width-w)/2*progress).toPx()
+                translationY=(70.dp*shift+(targetY-miniY-8.dp)*progress).toPx()
                 clip=true
-                shape=RoundedCornerShape(16.dp/scaleX)
+                shape=RoundedCornerShape((12.dp+12.dp*shift)/scaleX)
             })
+            if(bubble && closed) {
+                val ink=surfaceTone(tint,dark)
+                Canvas(Modifier.offset(coverX-4.dp,miniY+74.dp).size(56.dp).then(slide)
+                    .clip(CircleShape).clickable(onClickLabel="Open player") { expanded=true }) {
+                    drawArc(ink,-90f,360f*trackProgress.value,false,style=androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+                }
+            }
         }
         if(!closed || warm) HorizontalPager(pager,Modifier.fillMaxWidth().height(surfaceHeight)
             .then(if(closed) Modifier else slide)
@@ -1952,16 +2008,17 @@ private class PanelPosition {
 
 
 @Composable
-private fun MuseTabs(page:Int,tabs:List<String>,icons:List<ImageVector>,modifier:Modifier,onTab:(Int)->Unit) {
+private fun MuseTabs(page:Int,tabs:List<String>,icons:List<ImageVector>,fold:androidx.compose.runtime.State<Float>,modifier:Modifier,onTab:(Int)->Unit) {
+    val extra=1f-fold.value
     val motion=spring<Float>(dampingRatio=1f,stiffness=540f,visibilityThreshold=.001f)
     val position=animateFloatAsState(page.toFloat(),motion,label="Selected tab")
     val selection=surfaceTone(Color.White.copy(.17f),Color.White)
     Row(modifier.drawBehind {
-        val unit=size.width/(tabs.size+1)
+        val unit=size.width/(tabs.size+extra)
         val index=position.value.coerceIn(0f,tabs.lastIndex.toFloat())
         val left=if(layoutDirection==LayoutDirection.Rtl) tabs.lastIndex-index else index
         drawRoundRect(selection,androidx.compose.ui.geometry.Offset(left*unit,0f),
-            androidx.compose.ui.geometry.Size(2*unit,size.height),androidx.compose.ui.geometry.CornerRadius(size.height/2))
+            androidx.compose.ui.geometry.Size((1+extra)*unit,size.height),androidx.compose.ui.geometry.CornerRadius(size.height/2))
     },verticalAlignment=Alignment.CenterVertically) {
         icons.forEachIndexed { i,icon ->
             val active=i==page
@@ -1970,7 +2027,7 @@ private fun MuseTabs(page:Int,tabs:List<String>,icons:List<ImageVector>,modifier
             val pressed by source.collectIsPressedAsState()
             val scale=animateFloatAsState(if(pressed) .90f else 1f,
                 spring(dampingRatio=.78f,stiffness=950f),label="Tab press")
-            Row(Modifier.weight(1f+emphasis.value.coerceIn(0f,1f)).fillMaxHeight()
+            Row(Modifier.weight(1f+extra*emphasis.value.coerceIn(0f,1f)).fillMaxHeight()
                 .semantics { selected=active }
                 .clickable(interactionSource=source,indication=null,role=androidx.compose.ui.semantics.Role.Tab) { onTab(i) },
                 horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
@@ -1983,7 +2040,7 @@ private fun MuseTabs(page:Int,tabs:List<String>,icons:List<ImageVector>,modifier
                         alpha=((emphasis.value-.25f)/.75f).coerceIn(0f,1f)
                     }.clipToBounds().layout { measurable,constraints ->
                         val label=measurable.measure(constraints.copy(maxWidth=Constraints.Infinity))
-                        layout((label.width*emphasis.value).toInt().coerceIn(0,minOf(label.width,constraints.maxWidth)),label.height) {
+                        layout((label.width*extra*emphasis.value).toInt().coerceIn(0,minOf(label.width,constraints.maxWidth)),label.height) {
                             label.placeRelative(0,0)
                         }
                     },fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
