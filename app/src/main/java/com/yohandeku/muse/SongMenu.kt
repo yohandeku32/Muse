@@ -86,7 +86,7 @@ internal fun filterTracks(songs:List<Song>,filter:SongFilter?,lists:SharedPrefer
     }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun SongMenu(track:Song?,lists:SharedPreferences,liked:Boolean,
+@Composable internal fun SongMenu(track:Song?,lists:SharedPreferences,liked:Boolean,deleteSong:(Song)->Unit,
     dismiss:()->Unit,star:()->Unit,enqueue:(Boolean)->Unit,browse:(SongFilter)->Unit,
     radio:()->Unit,artwork:()->Unit,initialPanel:String="main") {
     val context=LocalContext.current
@@ -146,7 +146,10 @@ internal fun filterTracks(songs:List<Song>,filter:SongFilter?,lists:SharedPrefer
                     catch(_:ActivityNotFoundException) { message("No sharing app available") }
                     dismiss()
                 }
-                MenuRow(Icons.Rounded.MoreHoriz,"More",last=true) { panel="more" }
+                MenuRow(Icons.Rounded.MoreHoriz,"More") { panel="more" }
+                CompositionLocalProvider(LocalContentColor provides Color(0xffff918b)) {
+                    MenuRow(Icons.Rounded.Delete,"Delete from device",last=true) { dismiss();deleteSong(track) }
+                }
             } else {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     IconButton(onClick={if(track==null || initialPanel!="main") dismiss() else panel="main"}) { Icon(Icons.Rounded.ArrowBack,"Back") }

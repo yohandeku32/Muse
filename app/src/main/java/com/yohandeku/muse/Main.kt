@@ -433,10 +433,11 @@ class Main : ComponentActivity() {
                             load(false)
                         }
                     }
+                    val deleteSong=rememberDeleteSong { changes.trySend(Unit) }
                     val list = songs
                     val player = controller
                     if (allowed && player!=null && !list.isNullOrEmpty())
-                        Muse(player,list,this@Main.window,scanning) { if(!scanning) refresh++ }
+                        Muse(player,list,this@Main.window,scanning,deleteSong) { if(!scanning) refresh++ }
                     else Column(Modifier.safeDrawingPadding().padding(30.dp),
                         Arrangement.Center,Alignment.CenterHorizontally) {
                         Text("Muse",fontSize=44.sp,fontWeight=FontWeight.Bold)
@@ -869,9 +870,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable fun Muse(p:MediaController,library:List<Song>,window:android.view.Window,scanning:Boolean,scan:()->Unit) {
+@Composable fun Muse(p:MediaController,library:List<Song>,window:android.view.Window,scanning:Boolean,deleteSong:(Song)->Unit,scan:()->Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("muse",0) }
+    var prefetch by remember { mutableStateOf(prefs.getBoolean("artistPrefetch",true)) }
+    PrefetchArtists(library,prefetch)
     var queue by remember { mutableStateOf(library) }
     var index by remember { mutableIntStateOf(0) }
     var playing by remember(p) { mutableStateOf(p.isPlaying) }
@@ -1173,6 +1176,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             prefs.edit().putString("recent",history.joinToString("|")).apply()
         }
     }
+    LaunchedEffect(library) {
+        val valid=library.mapTo(hashSetOf()) { it.uri.toString() }
+        history=history.filter { it in valid }
+    }
     val recent=remember(library,history) {
         val songs=library.associateBy { it.uri.toString() }
         history.mapNotNull { songs[it] }
@@ -1338,6 +1345,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                                 prefs.edit().putBoolean("onlineArt",false).apply()
                             } else consent=true
                         })
+                        DropdownMenuItem(text={ Text("Apple artist cache · "+if(prefetch) "On" else "Off") },onClick={
+                            prefetch=!prefetch
+                            prefs.edit().putBoolean("artistPrefetch",prefetch).apply()
+                            menu=false
+                        })
+                        Text("Sends artist names to Apple to download photos and logos while Muse is open.",
+                            Modifier.width(252.dp).padding(horizontal=16.dp),fontSize=12.sp,lineHeight=16.sp)
                         Text("Muse v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                             Modifier.padding(horizontal=16.dp,vertical=10.dp),fontSize=13.sp)
                         HorizontalDivider()
@@ -1738,7 +1752,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val chosen=selected
         val uri=chosen?.uri?.toString().orEmpty()
         val liked=remember(uri,revision) { prefs.getBoolean(uri,false) }
-        SongMenu(chosen,lists,liked,dismiss={selected=null;showLists=false;initialPanel="main"},
+        SongMenu(chosen,lists,liked,deleteSong,dismiss={selected=null;showLists=false;initialPanel="main"},
             star={prefs.edit().putBoolean(uri,!liked).apply();revision++},
             enqueue={next ->
                 if(chosen!=null && p.isConnected && p.mediaItemCount==queue.size) {
@@ -1844,7 +1858,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             if(video!=null) entry(Icons.Rounded.Movie,"Remove artwork video") {
                 prefs.edit().remove("clip$id").apply();revision++;options=false
             }
-            entry(Icons.Rounded.Info,"Song Details",last=true) { panel("more") }
+            entry(Icons.Rounded.Info,"Song Details") { panel("more") }
+            CompositionLocalProvider(LocalContentColor provides Color(0xffff918b)) {
+                entry(Icons.Rounded.Delete,"Delete from device",last=true) { options=false;deleteSong(song) }
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 name: Player drag and transport regression
 on:
   push:
-    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open, fix/codec-reclaimed, fix/alac-software, fix/blur-player-swipe, feature/live-ambient-art]
+    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open, fix/codec-reclaimed, fix/alac-software, fix/blur-player-swipe, feature/live-ambient-art, feature/song-delete-artist-cache]
 permissions:
   contents: read
 jobs:
