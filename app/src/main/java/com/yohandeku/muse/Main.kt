@@ -46,15 +46,64 @@ import androidx.media3.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
+// Called on the Media3 loader thread. An open failure can be wrapped by ContentDataSource.
+internal fun openLocalAudio(open:()->Long, retry:()->Long?):Long {
+    try { return open() }
+    catch(failure:java.io.IOException) {
+        val causes=generateSequence<Throwable>(failure) { it.cause }.take(8).toList()
+        if(causes.none { it is java.io.FileNotFoundException } ||
+            causes.any { it is SecurityException } || Thread.currentThread().isInterrupted) throw failure
+        return retry() ?: throw failure
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class LocalAudioSource(
+    private val resolver:ContentResolver,
+    private val source:androidx.media3.datasource.DataSource
+):androidx.media3.datasource.DataSource by source {
+    override fun open(spec:androidx.media3.datasource.DataSpec):Long {
+        val uri=spec.uri
+        val id=uri.lastPathSegment?.toLongOrNull() ?: return source.open(spec)
+        if(uri!=ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,id))
+            return source.open(spec)
+        return openLocalAudio({ source.open(spec) }) {
+            source.close()
+            val volume=try {
+                resolver.query(uri,arrayOf(MediaStore.MediaColumns.VOLUME_NAME),null,null,null)?.use {
+                    if(it.moveToFirst()) it.getString(0) else null
+                }
+            } catch(_:SecurityException) { throw androidx.media3.datasource.DataSourceException(
+                PlaybackException.ERROR_CODE_IO_NO_PERMISSION) }
+              catch(_:RuntimeException) { null }
+            if(volume.isNullOrBlank() || volume==MediaStore.VOLUME_EXTERNAL ||
+                Thread.currentThread().isInterrupted) {
+                PlaybackLog.record("OPEN missing or unavailable MediaStore row")
+                return@openLocalAudio null
+            }
+            val alternate=ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume),id)
+            PlaybackLog.record("OPEN 2005 retry on original volume")
+            source.open(spec.withUri(alternate)).also { PlaybackLog.record("OPEN volume retry succeeded") }
+        }
+    }
+}
+
 class Playback : MediaSessionService() {
     private val serviceScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var artworkJob:Job?=null
     private var lastCover:MediaItem?=null
     private lateinit var session: MediaSession
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         PlaybackLog.install(this)
-        val player = ExoPlayer.Builder(this).build().apply {
+        val defaults=androidx.media3.datasource.DefaultDataSource.Factory(this)
+        val audioSources=androidx.media3.datasource.DataSource.Factory {
+            LocalAudioSource(contentResolver,defaults.createDataSource())
+        }
+        val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(audioSources))
+            .build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
         }
@@ -209,18 +258,63 @@ private enum class SongOrder(val label:String) {
     }
 }
 
-data class Song(val uri: Uri, val title: String, val artist: String, val album: String, val duration:Long=0L, val albumId:Long=0L, val trackNumber:Int=0) {
+data class Song(val uri: Uri, val title: String, val artist: String, val album: String, val duration:Long=0L, val albumId:Long=0L, val trackNumber:Int=0,val revisionKey:String="") {
     fun item() = MediaItem.Builder().setMediaId(uri.toString()).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
             .setAlbumTitle(album).build()).build()
 }
 
+private suspend fun Context.rescanMusicFolders():Boolean {
+    // Ask MediaProvider to reconcile directories, including files missing from its index.
+    val roots=linkedSetOf<java.io.File>()
+    if(Build.VERSION.SDK_INT>=30) {
+        getSystemService(android.os.storage.StorageManager::class.java)?.storageVolumes?.forEach {
+            if(it.state==Environment.MEDIA_MOUNTED || it.state==Environment.MEDIA_MOUNTED_READ_ONLY)
+                it.directory?.let(roots::add)
+        }
+    }
+    roots.add(Environment.getExternalStorageDirectory())
+    val folders=linkedSetOf<String>()
+    for(root in roots) {
+        for(name in listOf("Music","Download","Podcasts","Audiobooks","Recordings"))
+            java.io.File(root,name).takeIf { it.isDirectory }?.let { folders.add(it.path) }
+        root.listFiles()?.filter { it.isDirectory && !it.isHidden && it.name!="Android" &&
+            !java.io.File(it,".nomedia").exists() && it.canonicalFile==it }?.forEach { folders.add(it.path) }
+    }
+    // Scoped storage can hide the directory listing even for known audio files.
+    contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,arrayOf("_data"),"is_music != 0",null,null)?.use { rows ->
+        while(rows.moveToNext()) {
+            val path=rows.getString(0) ?: continue
+            val root=roots.firstOrNull { path.startsWith(it.path+"/") } ?: continue
+            val relative=path.removePrefix(root.path+"/")
+            val top=relative.substringBefore('/')
+            if(top=="Android" || top.startsWith(".")) continue
+            folders.add(if('/' in relative) java.io.File(root,top).path else path)
+        }
+    }
+    if(folders.isEmpty()) return true
+    PlaybackLog.record("SCAN folders=${folders.size}")
+    return withTimeoutOrNull(90000L) {
+        val remaining=java.util.concurrent.atomic.AtomicInteger(folders.size)
+        val done=CompletableDeferred<Unit>()
+        android.media.MediaScannerConnection.scanFile(applicationContext,folders.toTypedArray(),null) { _,_ ->
+            if(remaining.decrementAndGet()==0) done.complete(Unit)
+        }
+        done.await()
+        true
+    } ?: false
+}
+
 fun Context.scan() = buildList {
     val base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-    contentResolver.query(base, arrayOf("_id","title","artist","album","duration","album_id","track"),
-        "is_music != 0 AND duration >= 30000", null, "date_added DESC, _id DESC")?.use {
+    val fields=arrayOf("_id","title","artist","album","duration","album_id","track","date_modified","_size","relative_path","_display_name")
+    val projection=if(Build.VERSION.SDK_INT>=30) fields+"generation_modified" else fields
+    val result=contentResolver.query(base,projection,
+        "is_music != 0 AND duration >= 30000", null, "date_added DESC, _id DESC") ?: error("MediaStore unavailable")
+    result.use {
         while (it.moveToNext()) add(Song(ContentUris.withAppendedId(base,it.getLong(0)),
-            it.getString(1) ?: "Untitled",it.getString(2) ?: "Unknown",it.getString(3) ?: "",it.getLong(4),it.getLong(5),it.getInt(6)))
+            it.getString(1) ?: "Untitled",it.getString(2) ?: "Unknown",it.getString(3) ?: "",it.getLong(4),it.getLong(5),it.getInt(6),
+            (7 until projection.size).joinToString("|") { col -> it.getString(col).orEmpty() }))
     }
 }
 
@@ -244,22 +338,63 @@ class Main : ComponentActivity() {
                     val ask = rememberLauncherForActivityResult(RequestPermission()) { allowed = it }
                     var songs by remember { mutableStateOf<List<Song>?>(null) }
                     var refresh by remember { mutableIntStateOf(0) }
+                    var scanning by remember { mutableStateOf(false) }
+                    var scanFailed by remember { mutableStateOf(false) }
+                    val changes=remember { kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED) }
+                    DisposableEffect(allowed) {
+                        val observer=object:android.database.ContentObserver(Handler(Looper.getMainLooper())) {
+                            override fun onChange(selfChange:Boolean) { changes.trySend(Unit) }
+                        }
+                        if(allowed) contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,true,observer)
+                        onDispose { contentResolver.unregisterContentObserver(observer) }
+                    }
                     LaunchedEffect(allowed,refresh) {
-                        if (allowed) songs = withContext(Dispatchers.IO) {
-                            try { scan() } catch (_: SecurityException) { null }
-                        } ?: run { allowed=false; null }
+                        if(!allowed) return@LaunchedEffect
+                        suspend fun load(manual:Boolean) {
+                            try {
+                                scanFailed=false
+                                if(manual) scanning=true
+                                val (complete,updated)=withContext(Dispatchers.IO) {
+                                    val done=!manual || rescanMusicFolders()
+                                    done to scan()
+                                }
+                                if(updated.isEmpty() && songs?.isNotEmpty()==true) {
+                                    controller?.pause()
+                                    controller?.clearMediaItems()
+                                }
+                                songs=updated
+                                if(manual) {
+                                    val result=if(complete) "Scan finished" else "Scan still running"
+                                    PlaybackLog.record("SCAN complete=$complete songs=${updated.size}")
+                                    android.widget.Toast.makeText(this@Main,"$result · ${updated.size} songs",0).show()
+                                }
+                            } catch(e:CancellationException) { throw e }
+                            catch(e:Exception) {
+                                PlaybackLog.record("SCAN failed ${e.javaClass.simpleName}")
+                                scanFailed=true
+                                if(checkSelfPermission(perm)!=0) allowed=false
+                                android.widget.Toast.makeText(this@Main,"Scan failed. Please retry.",0).show()
+                            } finally { scanning=false }
+                        }
+                        load(refresh>0)
+                        for(change in changes) {
+                            delay(750)
+                            changes.tryReceive()
+                            load(false)
+                        }
                     }
                     val list = songs
                     val player = controller
                     if (allowed && player!=null && !list.isNullOrEmpty())
-                        Muse(player,list,this@Main.window) { refresh++ }
+                        Muse(player,list,this@Main.window,scanning) { if(!scanning) refresh++ }
                     else Column(Modifier.safeDrawingPadding().padding(30.dp),
                         Arrangement.Center,Alignment.CenterHorizontally) {
                         Text("Muse",fontSize=44.sp,fontWeight=FontWeight.Bold)
                         Spacer(Modifier.height(24.dp))
                         when {
                             !allowed -> Button({ask.launch(perm)}) { Text("Allow music access") }
-                            list?.isEmpty()==true -> Button({refresh++}) { Text("No music found · Scan again") }
+                            scanning -> Text("Scanning folders…")
+                            scanFailed || list?.isEmpty()==true -> Button({refresh++}) { Text("No music found · Scan again") }
                             else -> CircularProgressIndicator()
                         }
                     }
@@ -281,7 +416,7 @@ private val cache = object : android.util.LruCache<String,Bitmap>((Runtime.getRu
 private val artIO=Dispatchers.IO.limitedParallelism(2)
 private val locks=Array(32) { kotlinx.coroutines.sync.Mutex() }
 private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
-    val key="$px:${song.uri}"
+    val key="$px:${song.uri}:${song.revisionKey}"
     cache.get(key)?.let { return it }
     val lock=locks[key.hashCode() and 31]
     lock.lock()
@@ -300,7 +435,7 @@ private suspend fun readArt(resolver:ContentResolver,song:Song,px:Int):Bitmap? {
 
 @Composable fun cover(song:Song,px:Int=1000): Bitmap? {
     val resolver=LocalContext.current.contentResolver
-    val cacheKey="$px:${song.uri}"
+    val cacheKey="$px:${song.uri}:${song.revisionKey}"
     return key(cacheKey) {
         produceState(cache.get(cacheKey)) {
             if(value==null) value=readArt(resolver,song,px)
@@ -683,7 +818,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable fun Muse(p:MediaController,library:List<Song>,window:android.view.Window,scan:()->Unit) {
+@Composable fun Muse(p:MediaController,library:List<Song>,window:android.view.Window,scanning:Boolean,scan:()->Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("muse",0) }
     var queue by remember { mutableStateOf(library) }
@@ -869,6 +1004,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 taps.reset()
                 showPause=false
                 errorNotice?.cancel()
+                if(error.errorCode==PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND && !p.playWhenReady && !pausing)
+                    return
                 if(pausing) {
                     p.pause()
                     return
@@ -880,7 +1017,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     if(!p.isConnected || p.currentMediaItemIndex!=failedIndex ||
                         p.currentMediaItem?.mediaId!=failedId || p.playerError==null) return@launch
                     val name=error.errorCodeName.removePrefix("ERROR_CODE_").replace('_',' ')
-                    android.widget.Toast.makeText(context,"Playback error ${error.errorCode} · $name",
+                    val notice=if(error.errorCode==PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+                        "Song unavailable (2005). Check storage or use Scan again."
+                        else "Playback error ${error.errorCode} · $name"
+                    android.widget.Toast.makeText(context,notice,
                         android.widget.Toast.LENGTH_LONG).show()
                 }
             }
@@ -888,6 +1028,45 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         index=p.currentMediaItemIndex.coerceIn(queue.indices)
         p.addListener(listener)
         onDispose { errorNotice?.cancel(); cancelSkip(); pendingTap?.cancel(); p.removeListener(listener) }
+    }
+    var previousLibrary by remember(p) { mutableStateOf(library) }
+    LaunchedEffect(p,library) {
+        if(previousLibrary==library || !p.isConnected) return@LaunchedEffect
+        val before=previousLibrary
+        previousLibrary=library
+        val fresh=library.associateBy { it.uri }
+        val old=queue
+        val current=p.currentMediaItemIndex.coerceIn(old.indices)
+        val active=old[current]
+        val order=SongOrder.entries.firstOrNull { it.name==prefs.getString("songOrder","AZ") } ?: SongOrder.AZ
+        val updated=when {
+            old==before -> library
+            old.size==before.size && old==order.applyTo(before) -> order.applyTo(library)
+            else -> old.mapNotNull { fresh[it.uri] }.ifEmpty { library }
+        }
+        if(updated==old) return@LaunchedEffect
+        cancelSkip()
+        val occurrence=old.take(current).count { it.uri==active.uri }
+        val next=updated.indices.filter { updated[it].uri==active.uri }.getOrNull(occurrence)
+        val dest=next ?: current.coerceIn(updated.indices)
+        val keep=next!=null && updated[dest]==active && p.currentMediaItem?.mediaId==active.uri.toString()
+        if(next==null) {
+            pendingTap?.cancel()
+            taps.reset()
+            p.pause()
+        }
+        queue=updated
+        index=dest
+        if(keep) {
+            // Retain the playing item and its decoder while changing neighbouring tracks.
+            p.replaceMediaItems(current+1,p.mediaItemCount,updated.drop(dest+1).map { it.item() })
+            p.replaceMediaItems(0,current,updated.take(dest).map { it.item() })
+        } else {
+            val position=if(next==null) 0L else p.currentPosition.coerceIn(0L,(updated[dest].duration-1).coerceAtLeast(0))
+            val prepared=p.playbackState!=Player.STATE_IDLE
+            p.setMediaItems(updated.map { it.item() },dest,position)
+            if(prepared && next!=null) p.prepare()
+        }
     }
     // Playback drives button skips immediately. Only an actual drag can seek from the pager.
     var userPaging by remember { mutableStateOf(false) }
@@ -1084,6 +1263,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     Text("MUSE",color=Color.LightGray,fontWeight=FontWeight.Bold,letterSpacing=2.sp,fontSize=12.sp)
                     Text(tabs[page],fontSize=34.sp,lineHeight=40.sp,fontWeight=FontWeight.Bold)
                 }
+                if(scanning) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
                 var menu by remember { mutableStateOf(false) }
                 Row(if(albumPage) Modifier.background(Color(0xff262626),CircleShape) else Modifier) {
                     if(albumPage && openAlbum!=null) Action(Icons.Rounded.Share,"Share album") {
@@ -1107,7 +1287,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                             Modifier.padding(horizontal=16.dp,vertical=10.dp),fontSize=13.sp)
                         HorizontalDivider()
                         DropdownMenuItem(text={ Text("Playback log") },onClick={menu=false;showLog=true})
-                        DropdownMenuItem(text={ Text("Scan again") },onClick={menu=false;scan()})
+                        DropdownMenuItem(enabled=!scanning,text={ Text(if(scanning) "Scanning…" else "Scan again") },onClick={menu=false;scan()})
                         DropdownMenuItem(text={ Text(if(full) "Ambient" else "Immersive") },onClick={
                             full=!full
                             prefs.edit().putBoolean("full",full).apply()

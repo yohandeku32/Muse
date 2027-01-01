@@ -1,7 +1,7 @@
 name: Player drag and transport regression
 on:
   push:
-    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors]
+    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open]
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Simulate an unavailable aggregate MediaStore URI in the emulator build only
+        if: github.ref == 'refs/heads/fix/mediastore-open'
+        run: |
+          file=app/src/main/java/com/yohandeku/muse/Main.kt
+          grep -F 'return openLocalAudio({ source.open(spec) })' "$file"
+          sed -i 's/return openLocalAudio({ source.open(spec) })/return openLocalAudio({ throw java.io.IOException(java.io.FileNotFoundException()) })/' "$file"
       - run: gradle :app:assembleDebug :app:testDebugUnitTest
       - run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
