@@ -15,8 +15,8 @@ android {
   applicationId 'com.yohandeku.muse'
   minSdk 29
   targetSdk 35
-  versionCode 43
-  versionName '0.4.19'
+  versionCode 44
+  versionName '0.4.20'
  }
  buildTypes {
   release {
