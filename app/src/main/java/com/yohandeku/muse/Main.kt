@@ -88,6 +88,9 @@ private class LocalAudioSource(
     }
 }
 
+// Shared by the service and UI in the same process. Never persist this across launches.
+private var staticArtworkFor by mutableStateOf<String?>(null)
+
 class Playback : MediaSessionService() {
     private val serviceScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var artworkJob:Job?=null
@@ -101,12 +104,38 @@ class Playback : MediaSessionService() {
         val audioSources=androidx.media3.datasource.DataSource.Factory {
             LocalAudioSource(contentResolver,defaults.createDataSource())
         }
-        val player = ExoPlayer.Builder(this)
+        val reclaimedCodec=java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val renderers=androidx.media3.exoplayer.DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true)
+            .setMediaCodecSelector { mime,secure,tunneling ->
+                val available=androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT
+                    .getDecoderInfos(mime,secure,tunneling)
+                val failed=reclaimedCodec.get()
+                if(failed==null || !mime.startsWith("audio/")) available
+                else available.sortedBy { when {
+                    it.name==failed -> 2
+                    it.softwareOnly -> 0
+                    else -> 1
+                } }
+            }
+        val player = ExoPlayer.Builder(this,renderers)
             .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(audioSources))
             .build().apply {
+            trackSelectionParameters=trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,true).build()
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
         }
+        var audioDecoder:String?=null
+        player.addAnalyticsListener(object:androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioDecoderInitialized(
+                eventTime:androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderName:String,initializedTimestampMs:Long,initializationDurationMs:Long
+            ) {
+                audioDecoder=decoderName
+                PlaybackLog.record("AUDIO decoder=$decoderName initMs=$initializationDurationMs")
+            }
+        })
         player.addListener(object:Player.Listener {
             private var progressCheck:Job?=null
             private var retried=false
@@ -122,12 +151,18 @@ class Playback : MediaSessionService() {
                 PlaybackLog.record("ERROR ${error.errorCode} ${error.errorCodeName}",player,error)
                 android.util.Log.e("MusePlayback",
                     "error=${error.errorCodeName} code=${error.errorCode} cause=${error.cause?.javaClass?.simpleName} position=${player.currentPosition}")
+                val reclaimed=error.errorCode==PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
+                if(reclaimed) {
+                    staticArtworkFor=id
+                    reclaimedCodec.set(audioDecoder.orEmpty())
+                    PlaybackLog.record("RECLAIMED audio=$audioDecoder staticArtwork=true",player)
+                }
                 if(!retryOutput(error.errorCode,player.playWhenReady,retried)) return
                 // The failed renderer is torn down after this callback. Don't
                 // replace the queue or request play while the sink is closing.
                 retried=true
                 outputRetry=serviceScope.launch {
-                    delay(300)
+                    delay(if(reclaimed) 450L else 300L)
                     if(player.currentMediaItemIndex==index && player.currentMediaItem?.mediaId==id &&
                         player.playWhenReady && player.playbackState==Player.STATE_IDLE &&
                         player.playerError===error &&
@@ -184,6 +219,7 @@ class Playback : MediaSessionService() {
             override fun onMediaItemTransition(item:MediaItem?,reason:Int) {
                 outputRetry?.cancel()
                 retried=false
+                if(item?.mediaId!=staticArtworkFor) staticArtworkFor=null
                 artworkJob?.cancel()
                 val previous=lastCover
                 if(item==null || item.mediaMetadata.artworkData!=null) return
@@ -218,6 +254,7 @@ class Playback : MediaSessionService() {
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
     override fun onDestroy() {
+        staticArtworkFor=null
         serviceScope.cancel()
         session.player.release()
         session.release()
@@ -1467,7 +1504,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             if(video!=null && opened) keepDecoder=true
             else if(closed || video==null) { delay(8000); keepDecoder=false }
         }
-        val localDecoder=if(keepDecoder) rememberVideoDecoder(context.applicationContext,false) else null
+        val allowMotion=staticArtworkFor!=id
+        val localDecoder=if(keepDecoder && allowMotion) rememberVideoDecoder(context.applicationContext,false) else null
         DisposableEffect(localDecoder) { onDispose { localDecoder?.release() } }
         val motionReady=remember(id,video,online,full) { mutableStateOf(false) }
         fun miniBlend():Float {
@@ -1525,7 +1563,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     full=!full;prefs.edit().putBoolean("full",full).apply()
                 } }) {
                 Art(s,Modifier.fillMaxSize(),true)
-                if(i==index && s==song && (opened || warm) && (video!=null || (full && online))) {
+                if(allowMotion && i==index && s==song && (opened || warm) && (video!=null || (full && online))) {
                     key(id,video) { MotionArt(localDecoder,song,video,motionReady) { movingTone=it } }
                 }
                 if(mode>0f && !lightCover) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(

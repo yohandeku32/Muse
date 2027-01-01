@@ -27,7 +27,8 @@ class PlaybackTapsTest {
     }
 
     @Test fun transientOutputErrorsRetryOnceOnlyWhileRequested() {
-        for(code in listOf(PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+        for(code in listOf(PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
             PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
             PlaybackException.ERROR_CODE_DECODING_FAILED)) {
