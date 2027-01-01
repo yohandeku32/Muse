@@ -155,7 +155,7 @@ if shell("getprop ro.kernel.qemu").strip()=="1":
     snapshot("delete-player")
     tap("Delete from device")
     snapshot("delete-system")
-    shell("input keyevent 4")
+    tap("DENY")
     wait_for("Options")
     assert shell("test -f /sdcard/Music/fixture0.mp3 && echo exists").strip()=="exists"
     shell("input keyevent 4")
@@ -163,10 +163,8 @@ if shell("getprop ro.kernel.qemu").strip()=="1":
     tap("Options for Second fixture")
     snapshot("delete-song")
     tap("Delete from device")
-    dialog=dump()
-    button=next(n for n in dialog.iter("node") if n.get("resource-id")=="android:id/button1")
-    assert "delete" in button.get("text","").lower()
-    tap(button.get("text"))
+    wait_for("fixture1.mp3")
+    tap("ALLOW")
     wait_for("Sort songs")
     for _ in range(10):
         if "Second fixture" not in labels(dump()): break
