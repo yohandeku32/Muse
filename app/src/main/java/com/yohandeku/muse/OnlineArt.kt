@@ -16,7 +16,7 @@ import kotlin.coroutines.resume
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun MotionArt(song: Song, local: String?, onTone:(CoverTone?)->Unit) {
+internal fun MotionArt(song: Song, local: String?, motionReady:MutableState<Boolean>, onTone:(CoverTone?)->Unit) {
     val context = LocalContext.current.applicationContext
     var foreground by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
@@ -25,7 +25,7 @@ internal fun MotionArt(song: Song, local: String?, onTone:(CoverTone?)->Unit) {
     }
     if (!foreground) return
     if(local!=null) {
-        ArtworkLoop(local,false,onTone)
+        ArtworkLoop(local,false,motionReady,onTone)
         return
     }
     val url by produceState<String?>(null,song) {
@@ -36,12 +36,12 @@ internal fun MotionArt(song: Song, local: String?, onTone:(CoverTone?)->Unit) {
         } catch(e:CancellationException) { throw e }
         catch(_:Exception) { value=null }
     }
-    url?.let { ArtworkLoop(it,true,onTone) }
+    url?.let { ArtworkLoop(it,true,motionReady,onTone) }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun ArtworkLoop(stream:String, remote:Boolean, onTone:(CoverTone?)->Unit) { 
+private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<Boolean>, onTone:(CoverTone?)->Unit) { 
     val context=LocalContext.current.applicationContext
     val player=remember(stream) {
         try {
@@ -80,7 +80,10 @@ private fun ArtworkLoop(stream:String, remote:Boolean, onTone:(CoverTone?)->Unit
     }
     var texture by remember { mutableStateOf<TextureView?>(null) }
     val publish by rememberUpdatedState(onTone)
-    DisposableEffect(player,ready) { onDispose { publish(null) } }
+    DisposableEffect(player,ready,motionReady) {
+        motionReady.value=ready
+        onDispose { motionReady.value=false; publish(null) }
+    }
     LaunchedEffect(ready,texture) {
         val view=texture ?: return@LaunchedEffect
         if(!ready) return@LaunchedEffect
