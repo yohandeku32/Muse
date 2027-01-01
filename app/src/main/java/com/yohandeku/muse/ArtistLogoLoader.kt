@@ -23,6 +23,7 @@ internal data class ArtistLogo(val bitmap: Bitmap, val sourceUrl: String)
 
 internal object ArtistLogoLoader {
     private val store = AppleArtistLogoStore()
+    fun ready(context:Context,name:String)=store.hasPrefetched(context,name)
 
     fun cached(name: String): ArtistLogo? = store.cached(name)
 

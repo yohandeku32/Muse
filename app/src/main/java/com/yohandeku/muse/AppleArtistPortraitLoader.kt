@@ -22,6 +22,7 @@ internal const val APPLE_ARTIST_PREFETCH_LIMIT = 128
 
 internal object AppleArtistPortraitLoader {
     private val store = AppleArtistPortraitStore()
+    fun ready(context:Context,name:String)=store.cached(name)!=null || store.hasFreshDiskEntry(context,name)
     fun cached(name:String) = store.cached(name)
     suspend fun load(context:Context, name:String) = store.load(context,name)
 }

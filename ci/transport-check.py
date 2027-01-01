@@ -142,3 +142,35 @@ for attempt in range(12):
     time.sleep(.5)
 else: raise AssertionError("Deleted song still visible")
 print("Scanner OK moved playback and deletion",flush=True)
+
+# Only operate on the disposable fixture pushed above to the CI emulator.
+if shell("getprop ro.kernel.qemu").strip()=="1":
+    tap("Settings")
+    tap("Apple artist cache · On")
+    tap("Settings")
+    tap("Apple artist cache · Off")
+    tap("First fixture")
+    wait_for("Options")
+    tap("Options")
+    snapshot("delete-player")
+    tap("Delete from device")
+    snapshot("delete-system")
+    shell("input keyevent 4")
+    wait_for("Options")
+    assert shell("test -f /sdcard/Music/fixture0.mp3 && echo exists").strip()=="exists"
+    shell("input keyevent 4")
+    wait_for("Sort songs")
+    tap("Options for Second fixture")
+    snapshot("delete-song")
+    tap("Delete from device")
+    dialog=dump()
+    button=next(n for n in dialog.iter("node") if n.get("resource-id")=="android:id/button1")
+    assert "delete" in button.get("text","").lower()
+    tap(button.get("text"))
+    wait_for("Sort songs")
+    for _ in range(10):
+        if "Second fixture" not in labels(dump()): break
+        time.sleep(.5)
+    else: raise AssertionError("Deleted fixture still listed")
+    assert shell("test ! -f /sdcard/Music/fixture1.mp3 && test -f /sdcard/Music/fixture0.mp3 && echo ok").strip()=="ok"
+    print("Artist cache toggle, system cancellation and single-file deletion passed")
