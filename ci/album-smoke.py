@@ -9,8 +9,13 @@ from pathlib import Path
 def shell(cmd):
     return sp.check_output(["adb","shell",cmd],text=True)
 def dump():
-    shell("uiautomator dump /sdcard/ui.xml")
-    return ET.fromstring(shell("cat /sdcard/ui.xml"))
+    for attempt in range(5):
+        shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
+        try:
+            return ET.fromstring(shell("cat /sdcard/ui.xml"))
+        except (sp.CalledProcessError, ET.ParseError):
+            if attempt==4: raise
+            time.sleep(.5)
 def labels(root):
     return [v for n in root.iter("node") for v in (n.get("text"),n.get("content-desc")) if v]
 def wait_for(label,timeout=30):
