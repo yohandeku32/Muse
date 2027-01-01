@@ -44,7 +44,7 @@ jobs:
           echo '18f6fe257636d38614f15c6be47374d5a65aacb36d662ab32a08421ee3408885  Muse-v0.4.3.apk' | sha256sum -c -
           "$sdk/apksigner" verify --print-certs Muse-v0.4.3.apk | grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb'
           sudo chmod 666 /dev/kvm
-      - name: Test in-place upgrade on Android 14
+      - name: Verify Android 14 upgrade and video selection
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

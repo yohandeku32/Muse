@@ -23,10 +23,9 @@ tap("Choose artwork video")
 time.sleep(3)
 root=dump()
 print("Picker",labels(root))
-clip=next((n for n in root.iter("node") if "MotionTest" in (n.get("text","")+n.get("content-desc",""))),None)
+clip=next((n for n in root.iter("node") if n.get("text")=="MotionTest.mp4"),None)
 if clip is None:
-    shell("input keyevent 4")
-    print("Picker did not list the test clip, static swipe only")
+    raise AssertionError("Video file unavailable")
 else:
     l,t,r,b=map(int,re.findall(r"[0-9]+",clip.get("bounds")))
     shell(f"input tap {(l+r)//2} {(t+b)//2}")
