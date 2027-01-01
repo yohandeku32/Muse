@@ -841,7 +841,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             expanded=true
         }
         if(!opened) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=top)) {
-            Row(Modifier.padding(horizontal=16.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) {
+            if(page!=3 || artistKey==null) Row(Modifier.padding(horizontal=16.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) {
                 if(page==1) {
                     IconButton(onClick={leaveSongs()},modifier=Modifier.size(44.dp).background(Color(0xff262626),CircleShape)) {
                         Icon(Icons.Rounded.ArrowBack,"Back")
@@ -855,9 +855,6 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         Text(if(collection==1) "Recently Added" else "Recommendations",Modifier.weight(1f),fontWeight=FontWeight.Bold)
                     }
                     Action(Icons.Rounded.Search,"Search") { query="";page=4 }
-                } else if(page==3 && artistKey!=null) {
-                    Action(Icons.Rounded.ArrowBack,"Back") { artistKey=null }
-                    Text("Artists",Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.Bold)
                 } else if(page==2 && albumKey!=null) {
                     Action(Icons.Rounded.ArrowBack,"Back") { albumKey=null }
                     Text(openAlbum?.title ?: "Album",Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.Bold,
@@ -895,7 +892,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 placeholder={Text("Songs, albums, artists")},singleLine=true,shape=CircleShape)
             if(page==3) {
                 ArtistIndex(library,artistKey,artistScroll,bottom+152.dp,song,playing,revision,
-                    liked={prefs.getBoolean(it.uri.toString(),false)},open={artistKey=it},
+                    liked={prefs.getBoolean(it.uri.toString(),false)},open={artistKey=it},back={artistKey=null},openAlbum={showAlbum(it)},
                     play={i,tracks->startTrack(i,tracks)},options={selected=it})
             } else if(page==2) {
                 if(albumKey==null) AlbumLibrary(albums,albumOrder,{
