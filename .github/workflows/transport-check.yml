@@ -1,7 +1,7 @@
 name: Player drag and transport regression
 on:
   push:
-    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open, fix/codec-reclaimed, fix/alac-software, fix/blur-player-swipe]
+    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors, fix/mediastore-open, fix/codec-reclaimed, fix/alac-software, fix/blur-player-swipe, feature/live-ambient-art]
 permissions:
   contents: read
 jobs:
@@ -81,6 +81,15 @@ jobs:
           p=Path("ci/transport-check.py")
           p.write_text(p.read_text().replace('assert "ERROR 4006" not in report','assert "DEFER reclaimed while paused" in report and "RETRY " not in report, report[:1000]').replace('time.sleep(1.65)','time.sleep(4.5 if not expected_playing else 1.65)'))
           PY
+      - name: Exercise local animated covers in the emulator only
+        if: github.ref == 'refs/heads/feature/live-ambient-art'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          ffmpeg -loglevel error -f lavfi -i "color=red:s=320x480:r=24:d=2" -f lavfi -i "color=blue:s=320x480:r=24:d=2" -filter_complex "[0][1]concat=n=2:v=1:a=0" -c:v libx264 -pix_fmt yuv420p app/src/main/res/raw_live.mp4
+          mkdir -p app/src/main/res/raw
+          mv app/src/main/res/raw_live.mp4 app/src/main/res/raw/live.mp4
+          sed -i 's@prefs.getString("clip$id",null)@prefs.getString("clip$id","android.resource://com.yohandeku.muse/raw/live")@' app/src/main/java/com/yohandeku/muse/Main.kt
       - run: gradle :app:assembleDebug :app:testDebugUnitTest
       - run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
