@@ -82,10 +82,11 @@ private val artistRequests=Semaphore(2)
     }
 }
 
-@Composable private fun ArtistHeader(artist:Artist,back:()->Unit,play:()->Unit,shuffle:()->Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun ArtistHeader(artist:Artist,back:()->Unit,play:()->Unit,shuffle:()->Unit,shade:Color,image:Bitmap?,refresh:()->Unit) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
-    var revision by remember { mutableIntStateOf(0) }
+
     var saving by remember { mutableStateOf(false) }
     val file=remember(artist.id) { File(context.filesDir,artist.photoName) }
     fun save(uri:android.net.Uri?) {
@@ -112,38 +113,56 @@ private val artistRequests=Semaphore(2)
                         } finally { temp.delete() }
                     }
                 }
-                revision++
+                refresh()
             } catch(e:CancellationException) { throw e }
               catch(_:Exception) { android.widget.Toast.makeText(context,"Couldn’t update artist photo",0).show() }
             finally { saving=false }
         }
     }
     val picker=rememberLauncherForActivityResult(GetContent()) { if(it!=null) save(it) }
-    val image=artistPhoto(artist,revision,true)
+
     val logo by produceState(ArtistLogoLoader.cached(artist.name),artist.name) {
         value=try { artistRequests.withPermit { ArtistLogoLoader.load(context.applicationContext,artist.name) } }
         catch(e:CancellationException) { throw e }
         catch(_:Exception) { null }
     }
-    val shade by produceState(Color(0xff242730),image) {
-        value=if(image==null) Color(0xff242730) else withContext(Dispatchers.Default) {
-            lerp(analyzeCover(image,cache=false).accent,Color.Black,.64f)
-        }
-    }
+    val prefs=remember { context.getSharedPreferences("artist-stars",0) }
+    var starred by remember { mutableStateOf(prefs.getBoolean(artist.id,false)) }
+    var info by remember { mutableStateOf(false) }
+    if(info) AlertDialog(onDismissRequest={info=false},title={Text(artist.name)},
+        text={Text(artist.count+" in your library")},confirmButton={TextButton(onClick={info=false}) { Text("Done") }})
+    val inset=WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout).asPaddingValues()
     var menu by remember { mutableStateOf(false) }
     val browser=LocalUriHandler.current
-    Box(Modifier.fillMaxWidth().heightIn(min=360.dp,max=530.dp).aspectRatio(.91f).background(shade)) {
-        if(image!=null) Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),alignment=Alignment.TopCenter,
+    Box(Modifier.fillMaxWidth().heightIn(min=400.dp,max=600.dp).aspectRatio(.82f).background(shade)) {
+        if(image!=null) Image(image.asImageBitmap(),null,Modifier.fillMaxWidth().aspectRatio(1f).align(Alignment.TopCenter),alignment=Alignment.TopCenter,
             contentScale=ContentScale.Crop)
         else Icon(Icons.Rounded.Person,null,Modifier.align(Alignment.TopCenter).padding(top=68.dp).size(128.dp),
             tint=Color.White.copy(.16f))
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(.26f),.25f to Color.Transparent,.46f to Color.Transparent,
-            .77f to shade.copy(.95f),1f to shade)))
-        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=10.dp),Arrangement.SpaceBetween) {
-            Box(Modifier.background(Color.Black.copy(.42f),CircleShape)) { Action(Icons.Rounded.ArrowBack,"Back",back) }
-            Box(Modifier.background(Color.Black.copy(.42f),CircleShape)) {
-                Action(Icons.Rounded.MoreHoriz,"Artist options") { menu=true }
+            0f to Color.Black.copy(.14f),.22f to Color.Transparent,.46f to Color.Transparent,
+            .63f to Color.Black.copy(.24f),.80f to shade,1f to shade)))
+        Row(Modifier.fillMaxWidth().padding(top=inset.calculateTopPadding()+6.dp).padding(horizontal=8.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            @Composable fun tool(icon:androidx.compose.ui.graphics.vector.ImageVector,label:String,action:()->Unit) {
+                IconButton(onClick=action) {
+                    Box(Modifier.size(38.dp).background(Color.Black.copy(.52f),CircleShape),Alignment.Center) {
+                        Icon(icon,label,tint=Color.White)
+                    }
+                }
+            }
+            tool(Icons.Rounded.ArrowBack,"Back",back)
+            Spacer(Modifier.weight(1f))
+            tool(Icons.Rounded.Shuffle,"Shuffle artist",shuffle)
+            tool(Icons.Rounded.Share,"Share artist") {
+                val intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type="text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT,logo?.sourceUrl ?: artist.name)
+                }
+                context.startActivity(android.content.Intent.createChooser(intent,null))
+            }
+            Box {
+                tool(Icons.Rounded.MoreHoriz,"Artist options") { menu=true }
                 DropdownMenu(menu,{menu=false}) {
                     DropdownMenuItem(text={Text("Choose photo")},enabled=!saving,onClick={
                         menu=false;picker.launch("image/*")
@@ -160,26 +179,30 @@ private val artistRequests=Semaphore(2)
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=20.dp,vertical=18.dp),
             horizontalAlignment=Alignment.CenterHorizontally) {
             val mark=logo
-            Box(Modifier.height(82.dp).fillMaxWidth(),Alignment.Center) {
-                if(mark!=null) Image(mark.bitmap.asImageBitmap(),artist.name,Modifier.fillMaxWidth(.85f).fillMaxHeight(),
+            Box(Modifier.height(96.dp).fillMaxWidth(),Alignment.Center) {
+                if(mark!=null) Image(mark.bitmap.asImageBitmap(),artist.name,Modifier.fillMaxWidth(.68f).fillMaxHeight(),
                     colorFilter=ColorFilter.tint(Color.White),contentScale=ContentScale.Fit)
                 else Text(artist.name,fontWeight=FontWeight.Bold,fontSize=32.sp,lineHeight=36.sp,
                     maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
             }
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                Button(onClick=play,colors=ButtonDefaults.buttonColors(containerColor=Color.White,contentColor=Color.Black),
-                    modifier=Modifier.height(52.dp)) {
-                    Icon(Icons.Rounded.PlayArrow,null)
-                    Text("Play",Modifier.padding(horizontal=6.dp),fontWeight=FontWeight.Bold)
+                IconButton({info=true},Modifier.background(Color.White.copy(.14f),CircleShape)) {
+                    Icon(Icons.Rounded.Info,"Artist info")
                 }
-                IconButton(onClick=shuffle,modifier=Modifier.size(52.dp).background(Color.White.copy(.16f),CircleShape)) {
-                    Icon(Icons.Rounded.Shuffle,"Shuffle artist")
+                IconButton(play,Modifier.size(72.dp).background(Color.White,CircleShape)) {
+                    Icon(Icons.Rounded.PlayArrow,"Play",Modifier.size(48.dp),tint=Color.DarkGray)
+                }
+                IconButton({
+                    starred=!starred
+                    prefs.edit().putBoolean(artist.id,starred).apply()
+                },Modifier.background(Color.White.copy(.14f),CircleShape)) {
+                    Icon(if(starred) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        if(starred) "Remove favorite artist" else "Favorite artist")
                 }
             }
         }
     }
-    Box(Modifier.fillMaxWidth().height(24.dp).background(Brush.verticalGradient(listOf(shade,Color.Transparent))))
 }
 
 @Composable internal fun ArtistIndex(library:List<Song>,selected:String?,scroll:LazyListState,bottom:Dp,
@@ -210,11 +233,56 @@ private val artistRequests=Semaphore(2)
         val rememberedAlbums by produceState<List<AlbumCollection>>(emptyList(),detail) {
             value=withContext(Dispatchers.Default) { collectAlbums(detail.songs,AlbumOrder.RECENT) }
         }
-        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=bottom)) {
+        var photoRevision by remember { mutableIntStateOf(0) }
+        val portrait=artistPhoto(detail,photoRevision,true)
+        val shade by produceState(Color(0xff38383d),portrait) {
+            if(portrait!=null) value=withContext(Dispatchers.Default) {
+                val tone=analyzeCover(portrait,cache=false)
+                val pixel=Color(tone.texture.getPixel(0,0))
+                lerp(pixel,Color.Black,if(pixel.luminance()>.35f) .46f else .32f)
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize().background(shade),contentPadding=PaddingValues(bottom=bottom)) {
             item {
-                ArtistHeader(detail,back,{play(0,detail.songs)},{play(0,detail.songs.shuffled())})
+                ArtistHeader(detail,back,{play(0,detail.songs)},{play(0,detail.songs.shuffled())},shade,portrait) { photoRevision++ }
             }
             val albums=rememberedAlbums
+            albums.firstOrNull()?.let { album ->
+                item {
+                    Row(Modifier.padding(horizontal=20.dp,vertical=6.dp).fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp)).background(Color.White.copy(.10f))
+                        .border(1.dp,Color.White.copy(.13f),RoundedCornerShape(22.dp))
+                        .clickable { openAlbum(album.cover) }.padding(12.dp),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        Art(album.cover,Modifier.size(84.dp).clip(RoundedCornerShape(12.dp)))
+                        Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
+                            Text("Recently added",fontSize=12.sp)
+                            Text(album.title,fontSize=16.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            Text(album.countLabel,fontSize=13.sp)
+                        }
+                        Icon(Icons.Rounded.ChevronRight,null)
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text("Top Songs",Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.Bold)
+                    Text(detail.count,color=Color.LightGray,fontSize=13.sp)
+                }
+            }
+            itemsIndexed(detail.songs,key={_,s->s.uri.toString()}) { i,s ->
+                Row(Modifier.fillMaxWidth().clickable { play(i,detail.songs) }.padding(horizontal=20.dp,vertical=5.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Art(s,Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)))
+                    Column(Modifier.weight(1f).padding(start=12.dp)) {
+                        Text((if(liked(s)) "★ " else "")+s.title,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
+                            fontWeight=if(current==s && playing) FontWeight.Bold else FontWeight.Normal)
+                        Text(s.album,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                    Action(Icons.Rounded.MoreVert,"Song options") { options(s) }
+                }
+                Box(Modifier.padding(start=80.dp,end=20.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(.18f)))
+            }
             if(albums.size>1) item {
                 Text("Albums",Modifier.padding(horizontal=16.dp),fontWeight=FontWeight.Bold,fontSize=21.sp)
                 LazyRow(contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -225,17 +293,6 @@ private val artistRequests=Semaphore(2)
                         }
                     }
                 }
-            }
-            item {
-                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Text("Songs",Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.Bold)
-                    Text(detail.count,color=Color.LightGray,fontSize=13.sp)
-                }
-            }
-            itemsIndexed(detail.songs,key={_,s->s.uri.toString()}) { i,s ->
-                val favorite=remember(s.uri,revision) { liked(s) }
-                TrackRow(s,i==0,i==detail.songs.lastIndex,current==s && playing,favorite,
-                    play={play(i,detail.songs)},options={options(s)})
             }
         }
     }
