@@ -840,7 +840,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             } else select(i)
             expanded=true
         }
-        if(!opened) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=top)) {
+        if(!opened) Column(Modifier.fillMaxSize().background(Color(0xff0c0c0e)).padding(top=if(page==3 && artistKey!=null) 0.dp else top)) {
             if(page!=3 || artistKey==null) Row(Modifier.padding(horizontal=16.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) {
                 if(page==1) {
                     IconButton(onClick={leaveSongs()},modifier=Modifier.size(44.dp).background(Color(0xff262626),CircleShape)) {
@@ -985,7 +985,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 alpha=(1f-open.value*2f).coerceIn(0f,1f)
             }.clip(CircleShape)
             .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark)))
-            .clickable { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
+            .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end=10.dp)) {
                 Text(song.title,fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
                 Text(song.artist,fontSize=13.sp,lineHeight=17.sp,color=tint,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -1043,13 +1043,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val displayWidth=artSize+(width-artSize)*q
         val targetY=(controlsY+top-square)/2*(1-mode)*(1-q)
         val fadeHeight=(displayWidth+(controlsY+16.dp-width)*mode*(1f-q))*(width/displayWidth)
-        // Only blend when a decoder has actually delivered a frame.
+        // Crossfade both static and moving covers into the same square mini artwork.
         val motionReady=remember(id,video,online,full) { mutableStateOf(false) }
         fun miniBlend():Float {
             val t=((.30f-open.value)/.23f).coerceIn(0f,1f)
             return t*t*(3f-2f*t)
         }
-        if(closed || motionReady.value) {
+        if(!opened) {
             Art(song,Modifier.offset(26.dp,miniY+8.dp).size(48.dp).graphicsLayer {
                 val progress=open.value
                 alpha=((.34f-progress)/.04f).coerceIn(0f,1f)
@@ -1074,7 +1074,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 translationX=(26.dp*(1-progress)+(width-w)/2*progress).toPx()
                 translationY=if(progress==0f) height.toPx() else
                     ((miniY+8.dp)*(1-progress)+targetY*progress).toPx()
-                alpha=if(progress==0f) 0f else if(motionReady.value) 1f-miniBlend() else 1f
+                alpha=if(progress==0f) 0f else 1f-miniBlend()
                 clip=true
                 val corner=(16.dp+3.dp*progress)*(1-q)*(1-mode*progress)
                 shape=RoundedCornerShape(corner/scaleX)
@@ -1096,7 +1096,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         endY=fadeHeight.toPx().coerceAtLeast(1f)
                     ),blendMode=BlendMode.DstIn)
                 } else Modifier)
-                .clickable { if(!expanded) expanded=true else if(up) up=false else {
+                .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { if(!expanded) expanded=true else if(up) up=false else {
                     full=!full;prefs.edit().putBoolean("full",full).apply()
                 } }) {
                 Art(s,Modifier.fillMaxSize(),true)
@@ -1160,7 +1160,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 .height(maxOf(panelH,bar)).clipToBounds()
                 .graphicsLayer { alpha=queueVisibility(open.value) }
                 .padding(start=22.dp,end=22.dp,bottom=bottom)) {
-                Column(Modifier.fillMaxWidth().then(dragQueue).clickable { up=!up }) {
+                Column(Modifier.fillMaxWidth().then(dragQueue).clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { up=!up }) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
                         .size(34.dp,5.dp).clip(CircleShape).background(ink.copy(.42f)))
                     if(q>0f) key(song.uri) {
