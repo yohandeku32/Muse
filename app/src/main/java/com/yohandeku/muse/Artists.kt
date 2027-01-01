@@ -82,6 +82,7 @@ private val artistRequests=Semaphore(2)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun ArtistHeader(artist:Artist,back:()->Unit,play:()->Unit,shuffle:()->Unit,shade:Color,image:Bitmap?,refresh:()->Unit) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
