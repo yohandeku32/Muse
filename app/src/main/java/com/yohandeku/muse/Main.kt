@@ -753,6 +753,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     val icons=remember { listOf(Icons.Rounded.Home,Icons.Rounded.MusicNote,Icons.Rounded.Album,
         Icons.Rounded.Person,Icons.Rounded.Search) }
     val lists=remember { context.getSharedPreferences("songPlaylists",0) }
+    var artistKey by remember { mutableStateOf<String?>(null) }
+    val artistScroll=rememberLazyListState()
+    BackHandler(page==3 && artistKey!=null && !expanded && !options) { artistKey=null }
     var albumKey by remember { mutableStateOf<String?>(null) }
     var albumOrder by remember { mutableStateOf(AlbumOrder.AZ) }
     var albumGrid by remember { mutableStateOf(true) }
@@ -800,7 +803,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
                 1 -> filterTracks(library,currentFilter,lists)
                 2 -> emptyList()
-                3 -> library.sortedBy { it.artist }
+                3 -> emptyList()
                 else -> library.filter { (it.title+" "+it.artist+" "+it.album).contains(search,true) }
             }
         }
@@ -852,6 +855,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         Text(if(collection==1) "Recently Added" else "Recommendations",Modifier.weight(1f),fontWeight=FontWeight.Bold)
                     }
                     Action(Icons.Rounded.Search,"Search") { query="";page=4 }
+                } else if(page==3 && artistKey!=null) {
+                    Action(Icons.Rounded.ArrowBack,"Back") { artistKey=null }
+                    Text("Artists",Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.Bold)
                 } else if(page==2 && albumKey!=null) {
                     Action(Icons.Rounded.ArrowBack,"Back") { albumKey=null }
                     Text(openAlbum?.title ?: "Album",Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.Bold,
@@ -887,7 +893,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Songs, albums, artists")},singleLine=true,shape=CircleShape)
-            if(page==2) {
+            if(page==3) {
+                ArtistIndex(library,artistKey,artistScroll,bottom+152.dp,song,playing,revision,
+                    liked={prefs.getBoolean(it.uri.toString(),false)},open={artistKey=it},
+                    play={i,tracks->startTrack(i,tracks)},options={selected=it})
+            } else if(page==2) {
                 if(albumKey==null) AlbumLibrary(albums,albumOrder,{
                     if(albumOrder!=it) { albumOrder=it;albumScroll.requestScrollToItem(0);albumListScroll.requestScrollToItem(0) }
                 },albumGrid,{albumGrid=it},
@@ -947,11 +957,6 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                             }
                             return@itemsIndexed
                         }
-                        val section=when(page) {
-                            3 -> s.artist.takeIf { shown.getOrNull(i-1)?.artist!=it }
-                            else -> null
-                        }
-                        if(section!=null) Text(section,Modifier.padding(16.dp),color=tint,fontWeight=FontWeight.Bold)
                         Row(Modifier.fillMaxWidth().clickable { startTrack(i) }.padding(horizontal=18.dp,vertical=6.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             Art(s,Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
@@ -967,6 +972,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         if(navVisible) MuseTabs(page,tabs,icons,Modifier.align(Alignment.BottomCenter).width((width*.82f).coerceIn(minOf(width,300.dp),460.dp))
             .offset(y=-bottom-4.dp).graphicsLayer { translationY=(bottom+76.dp).toPx()*(open.value/.24f).coerceIn(0f,1f) }.height(60.dp)
             .clip(CircleShape).background(Color(0xff212122)).padding(6.dp)) { i ->
+            if(i==3) artistKey=null
             if(i==2) albumKey=null
             page=i
             query=""
@@ -1040,7 +1046,26 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val displayWidth=artSize+(width-artSize)*q
         val targetY=(controlsY+top-square)/2*(1-mode)*(1-q)
         val fadeHeight=(displayWidth+(controlsY+16.dp-width)*mode*(1f-q))*(width/displayWidth)
-        if(closed) Art(song,Modifier.offset(26.dp,miniY+8.dp).size(48.dp).clip(RoundedCornerShape(16.dp)))
+        // Only blend when a decoder has actually delivered a frame.
+        val motionReady=remember(id,video,online,full) { mutableStateOf(false) }
+        fun miniBlend():Float {
+            val t=((.30f-open.value)/.23f).coerceIn(0f,1f)
+            return t*t*(3f-2f*t)
+        }
+        if(closed || motionReady.value) {
+            Art(song,Modifier.offset(26.dp,miniY+8.dp).size(48.dp).graphicsLayer {
+                val progress=open.value
+                alpha=((.34f-progress)/.04f).coerceIn(0f,1f)
+                transformOrigin=TransformOrigin(0f,0f)
+                val w=48.dp+(displayWidth-48.dp)*progress
+                scaleX=w/48.dp
+                scaleY=scaleX
+                translationX=((-26).dp*progress+(width-w)/2*progress).toPx()
+                translationY=((targetY-miniY-8.dp)*progress).toPx()
+                clip=true
+                shape=RoundedCornerShape(16.dp/scaleX)
+            })
+        }
         if(!closed || warm) HorizontalPager(pager,Modifier.fillMaxWidth().height(surfaceHeight)
             .then(if(closed) Modifier else slide)
             .graphicsLayer {
@@ -1052,7 +1077,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 translationX=(26.dp*(1-progress)+(width-w)/2*progress).toPx()
                 translationY=if(progress==0f) height.toPx() else
                     ((miniY+8.dp)*(1-progress)+targetY*progress).toPx()
-                alpha=if(progress==0f) 0f else 1f
+                alpha=if(progress==0f) 0f else if(motionReady.value) 1f-miniBlend() else 1f
                 clip=true
                 val corner=(16.dp+3.dp*progress)*(1-q)*(1-mode*progress)
                 shape=RoundedCornerShape(corner/scaleX)
@@ -1079,7 +1104,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 } }) {
                 Art(s,Modifier.fillMaxSize(),true)
                 if(s==song && (opened || warm) && (video!=null || (full && online))) {
-                    key(id,video) { MotionArt(song,video) { movingTone=it } }
+                    key(id,video) { MotionArt(song,video,motionReady) { movingTone=it } }
                 }
                 if(mode>0f && !lightCover) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
@@ -1197,7 +1222,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             browse={when {
                 it.field=="added" -> revision++
                 it.field=="album" && chosen!=null -> showAlbum(chosen)
-                page==2 && it.field=="artist" -> { query=it.title;page=4 }
+                it.field=="artist" -> { artistKey=artistId(it.title);query="";page=3 }
                 else -> filter=it
             }},
             radio={
@@ -1239,9 +1264,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     Text(listOf("Repeat off","Repeat one","Repeat all")[repeat])
                 }
             }
-            fun closeTo(search:String) { query=search;page=4;up=false;expanded=false;options=false }
             listOf("Go to Album" to { showAlbum(song);up=false;expanded=false;options=false },
-                "Go to Artist" to { closeTo(song.artist) },
+                "Go to Artist" to { artistKey=artistId(song.artist);query="";page=3;up=false;expanded=false;options=false },
                 (if(full) "Ambient" else "Immersive") to {
                     full=!full;prefs.edit().putBoolean("full",full).apply();options=false
                 },
