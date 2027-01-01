@@ -53,6 +53,7 @@ class Playback : MediaSessionService() {
     private lateinit var session: MediaSession
     override fun onCreate() {
         super.onCreate()
+        PlaybackLog.install(this)
         val player = ExoPlayer.Builder(this).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
@@ -61,12 +62,15 @@ class Playback : MediaSessionService() {
             private var progressCheck:Job?=null
             private var retried=false
             private var outputRetry:Job?=null
+            override fun onPlaybackStateChanged(state:Int) { PlaybackLog.record("STATE",player) }
+            override fun onPlaybackSuppressionReasonChanged(reason:Int) { PlaybackLog.record("SUPPRESSION",player) }
 
             override fun onPlayerError(error:PlaybackException) {
                 progressCheck?.cancel()
                 outputRetry?.cancel()
                 val index=player.currentMediaItemIndex
                 val id=player.currentMediaItem?.mediaId ?: return
+                PlaybackLog.record("ERROR ${error.errorCode} ${error.errorCodeName}",player,error)
                 android.util.Log.e("MusePlayback",
                     "error=${error.errorCodeName} code=${error.errorCode} cause=${error.cause?.javaClass?.simpleName} position=${player.currentPosition}")
                 if(!retryOutput(error.errorCode,player.playWhenReady,retried)) return
@@ -79,12 +83,14 @@ class Playback : MediaSessionService() {
                         player.playWhenReady && player.playbackState==Player.STATE_IDLE &&
                         player.playerError===error &&
                         player.playbackSuppressionReason==Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                        PlaybackLog.record("RETRY",player)
                         player.prepare()
                     }
                 }
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) {
+                PlaybackLog.record("REQUEST reason=$reason",player)
                 if(!playWhenReady) {
                     outputRetry?.cancel()
                     retried=false
@@ -92,6 +98,7 @@ class Playback : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying:Boolean) {
+                PlaybackLog.record("PLAYING",player)
                 progressCheck?.cancel()
                 if(!isPlaying) return
                 // Check the engine clock, not the controller's estimated position.
@@ -110,6 +117,7 @@ class Playback : MediaSessionService() {
                             return@launch
                         }
                     }
+                    PlaybackLog.record("STALL",player)
                     if(!player.isCurrentMediaItemSeekable || retried) {
                         player.pause()
                         return@launch
@@ -223,6 +231,7 @@ class Main : ComponentActivity() {
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        PlaybackLog.install(this)
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         future.addListener({ if(!isDestroyed && !future.isCancelled) controller = runCatching { future.get() }.getOrNull() }, mainExecutor)
@@ -685,6 +694,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     var pendingTap by remember(p) { mutableStateOf<Job?>(null) }
     var page by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
+    var showLog by remember { mutableStateOf(false) }
+    if(showLog) PlaybackLogDialog { showLog=false }
     var options by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val view = LocalView.current
@@ -762,6 +773,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         if(!p.isConnected || p.mediaItemCount==0) return
         // Toggle the current controller request, never the last rendered icon.
         val wait=taps.tap(SystemClock.uptimeMillis(),p.wantsPlayback() && p.playbackSuppressionReason==Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+        PlaybackLog.record("TAP play=${taps.target}",p)
         showPause=taps.target
         if(pendingTap?.isActive==true) return
         pendingTap=scope.launch(start=CoroutineStart.UNDISPATCHED) {
@@ -795,6 +807,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
     }
     fun move(step:Int) {
+        PlaybackLog.record("SKIP step=$step",p)
         val dest=skipTarget(if(skipIndex>=0) skipIndex else p.currentMediaItemIndex,
             step,queue.size,repeat==Player.REPEAT_MODE_ALL)
         if(!p.isConnected || dest>=p.mediaItemCount) return
@@ -1093,6 +1106,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         Text("Muse v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                             Modifier.padding(horizontal=16.dp,vertical=10.dp),fontSize=13.sp)
                         HorizontalDivider()
+                        DropdownMenuItem(text={ Text("Playback log") },onClick={menu=false;showLog=true})
                         DropdownMenuItem(text={ Text("Scan again") },onClick={menu=false;scan()})
                         DropdownMenuItem(text={ Text(if(full) "Ambient" else "Immersive") },onClick={
                             full=!full
