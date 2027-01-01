@@ -377,6 +377,16 @@ class Main : ComponentActivity() {
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // Request a supported rate without forcing a resolution or overriding system policy.
+        @Suppress("DEPRECATION")
+        val screen=windowManager.defaultDisplay
+        val current=screen.mode
+        screen.supportedModes.filter {
+            it.physicalWidth==current.physicalWidth && it.physicalHeight==current.physicalHeight &&
+                it.refreshRate in 119f..121f
+        }.firstOrNull()?.let { mode ->
+            window.attributes=window.attributes.apply { preferredRefreshRate=mode.refreshRate }
+        }
         PlaybackLog.install(this)
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
@@ -1338,7 +1348,15 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val compactWidth=minOf(width-24.dp,480.dp)
         val coverX=(width+compactWidth)/2-54.dp
         @Composable fun Header(albumPage:Boolean) {
-            if(page!=3 || artistKey==null) Row(Modifier.graphicsLayer { if(page==1) translationY=-10.dp.toPx()*heading.value }.padding(horizontal=16.dp,vertical=if(albumPage) 3.dp else 16.dp),verticalAlignment=Alignment.CenterVertically) {
+            val controls=surfaceTone(Color(0xff262626))
+            if(page!=3 || artistKey==null) Row(Modifier.graphicsLayer { if(page==1) translationY=-10.dp.toPx()*heading.value }.padding(horizontal=16.dp,vertical=if(albumPage) 3.dp else 16.dp).drawBehind {
+                if(page==1 && heading.value>0f) {
+                    val w=(if(filter==null) 144.dp else 96.dp).toPx()
+                    drawRoundRect(controls,Offset(if(layoutDirection==LayoutDirection.Ltr) size.width-w else 0f,0f),
+                        androidx.compose.ui.geometry.Size(w,size.height),
+                        androidx.compose.ui.geometry.CornerRadius(size.height/2),alpha=heading.value)
+                }
+            },verticalAlignment=Alignment.CenterVertically) {
                 if(page==1) {
                     val chip=surfaceTone(Color(0xff262626))
                     Row(Modifier.clip(CircleShape).background(chip),verticalAlignment=Alignment.CenterVertically) {
@@ -1548,21 +1566,22 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 (pager.currentPage-low+pager.currentPageOffsetFraction).coerceIn(0f,1f)
             }
         }
-                val trackProgress=produceState(0f,song,playing,p) {
-                    do {
-                        value=(p.currentPosition.toFloat()/p.duration.coerceAtLeast(1L)).coerceIn(0f,1f)
-                        delay(400)
-                    } while(playing)
-                }
+        val trackProgress=produceState(0f,song,p,playing) {
+            do {
+                value=(p.currentPosition.toFloat()/p.duration.coerceAtLeast(1L)).coerceIn(0f,1f)
+                delay(400)
+            } while(playing)
+        }
         val bubble by remember(fold) { derivedStateOf { fold.value>.97f } }
-        if(!opened && !bubble) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
+        val showRow by remember(fold) { derivedStateOf { fold.value<.61f } }
+        if(!opened && showRow) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
             .graphicsLayer {
                 val t=fold.value
-                transformOrigin=TransformOrigin(1f,.5f)
                 translationY=70.dp.toPx()*t-76.dp.toPx()*open.value
-                translationX=(coverX+24.dp-width+14.dp).toPx()*t+32.dp.toPx()*t
-                scaleX=1f-t*(1f-size.height/size.width)
-                alpha=(1f-open.value/.24f).coerceIn(0f,1f)*(1f-t*1.3f).coerceIn(0f,1f)
+                translationX=(coverX+70.dp-width).toPx()*t
+                // Slide and fade the text at its natural aspect ratio.
+                translationX+=(size.width-size.height)*t*.18f
+                alpha=(1f-open.value/.24f).coerceIn(0f,1f)*(1f-t*1.65f).coerceIn(0f,1f)
             }.then(slide).clip(CircleShape)
             .background(surfaceTone(Color(0xff29292b),Color(0xffe2e2e9)))
             .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {

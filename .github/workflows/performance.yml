@@ -61,6 +61,8 @@ jobs:
             adb push silent.wav /sdcard/Music/silent.wav
             adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/silent.wav
             sleep 4
+            python3 ci/scroll-check.py
+            adb shell am force-stop com.yohandeku.muse
             gradle :perf:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR -Dorg.gradle.jvmargs=-Xmx4g
       - uses: actions/upload-artifact@v4
         if: always()
@@ -69,3 +71,4 @@ jobs:
           path: |
             perf/build/outputs/connected_android_test_additional_output/
             perf/build/outputs/androidTest-results/
+            album-captures/
