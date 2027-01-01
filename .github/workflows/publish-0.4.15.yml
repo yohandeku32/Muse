@@ -1,0 +1,74 @@
+name: Publish signed Muse 0.4.15
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.4.15.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: Muse-unsigned
+          run-id: 53112312507
+          github-token: ${{ github.token }}
+          path: build-input
+      - name: Verify offline signature and release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.15.apk
+          echo 'de30c0687dda2fd26f9995d46cdb9463333761749380798411daa8d778905648  build-input/unsigned.apk' | sha256sum -c -
+          git diff --exit-code 88b8755d142249df317e935f2a3110452d608e96 HEAD -- app settings.gradle
+          python3 ci/assemble_signed.py build-input/unsigned.apk ci/v0.4.15.signature.json "$apk"
+          echo 'd3e943d598c9d4148820a7820ddfae69d72c65f7034fad3bc34286f2829cc305  Muse-v0.4.15.apk' | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > verification
+          cat verification
+          grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb' verification
+          "$sdk/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='39' versionName='0.4.15'" metadata
+          if grep -q 'application-debuggable' metadata; then exit 1; fi
+          unzip -l "$apk" | grep assets/dexopt/baseline.prof
+          gh release download v0.4.14 -p Muse-v0.4.14.apk
+          echo 'ae7081fcbcd5998b28eade322e157e1874c80940d9554f18c0508503bd7c7a68  Muse-v0.4.14.apk' | sha256sum -c -
+          "$sdk/apksigner" verify --print-certs Muse-v0.4.14.apk | grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb'
+          sudo chmod 666 /dev/kvm
+      - name: Test in-place upgrade on Android 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb install -g Muse-v0.4.14.apk
+            adb install -r Muse-v0.4.15.apk
+            adb shell dumpsys package com.yohandeku.muse | grep 'versionName=0.4.15'
+            adb shell am force-stop com.yohandeku.muse
+            python3 ci/transport-check.py
+            adb shell pidof com.yohandeku.muse
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Signed-album-captures
+          path: album-captures/
+      - name: Publish verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.15.apk
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create v0.4.15 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --title 'Muse v0.4.15 — Playback log' --notes 'Open Settings → Playback log to copy, refresh or clear local diagnostics. Muse retries selected output failures once and displays specific Media3 error codes. Signed with the original Muse v0.4.0 certificate. Android 10+.'
+          gh release download v0.4.15 -p "$apk" -D verify
+          cmp "$apk" "verify/$apk"
+
