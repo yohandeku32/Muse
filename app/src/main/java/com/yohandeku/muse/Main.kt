@@ -1150,15 +1150,20 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     }
                 }
             }
-            val queueTravel=with(LocalDensity.current) { (panelH-bar).toPx().coerceAtLeast(1f) }
+            // Keep playback geometry fixed. Move only the collapsed queue edge down.
+            val peek=bar-14.dp
+            val sheetTint=ink.copy(alpha=if(lightCover) .09f else .115f)
+            val queueTravel=with(LocalDensity.current) { (panelH-peek).toPx().coerceAtLeast(1f) }
             val dragQueue=Modifier.draggable(rememberDraggableState { delta ->
                 sheet.drag(delta,queueTravel)
             },Orientation.Vertical,onDragStopped={ v ->
                 up=sheet.release(v/density,queueTravel/density)
             })
-            Column(Modifier.offset { IntOffset(0,(height-(bar+(panelH-bar)*sheet.value)*open.value).roundToPx()) }.fillMaxWidth()
-                .height(maxOf(panelH,bar)).clipToBounds()
+            Column(Modifier.offset { IntOffset(0,(height-(peek+(panelH-peek)*sheet.value)*open.value).roundToPx()) }.fillMaxWidth()
+                .height(maxOf(panelH,peek))
                 .graphicsLayer { alpha=queueVisibility(open.value) }
+                .clip(RoundedCornerShape(topStart=28.dp,topEnd=28.dp))
+                .background(sheetTint)
                 .padding(start=22.dp,end=22.dp,bottom=bottom)) {
                 Column(Modifier.fillMaxWidth().then(dragQueue).clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { up=!up }) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
