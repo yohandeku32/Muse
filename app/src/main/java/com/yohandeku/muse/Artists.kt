@@ -75,7 +75,7 @@ private val artistRequests=Semaphore(2)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
             0f to color,.37f to color,.65f to color.copy(.46f),1f to Color.Transparent)))
         Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.72f).padding(start=17.dp,end=6.dp)) {
-            Text(artist.name,fontWeight=FontWeight.Bold,fontSize=if(artist.name.length>15) 21.sp else 27.sp,
+            Text(artist.name,color=Color.White,fontWeight=FontWeight.Bold,fontSize=if(artist.name.length>15) 21.sp else 27.sp,
                 lineHeight=28.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
             Text(artist.count,color=Color.White.copy(.86f),fontSize=14.sp)
         }
@@ -181,22 +181,22 @@ private val artistRequests=Semaphore(2)
             val mark=logo
             Box(Modifier.height(96.dp).fillMaxWidth(),Alignment.Center) {
                 if(mark!=null) Image(mark.bitmap.asImageBitmap(),artist.name,Modifier.fillMaxWidth(.68f).fillMaxHeight(),
-                    colorFilter=ColorFilter.tint(Color.White),contentScale=ContentScale.Fit)
+                    colorFilter=ColorFilter.tint(textColor),contentScale=ContentScale.Fit)
                 else Text(artist.name,fontWeight=FontWeight.Bold,fontSize=32.sp,lineHeight=36.sp,
                     maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
             }
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                IconButton({info=true},Modifier.background(Color.White.copy(.14f),CircleShape)) {
+                IconButton({info=true},Modifier.background(textColor.copy(.14f),CircleShape)) {
                     Icon(Icons.Rounded.Info,"Artist info")
                 }
-                IconButton(play,Modifier.size(72.dp).background(Color.White,CircleShape)) {
-                    Icon(Icons.Rounded.PlayArrow,"Play",Modifier.size(48.dp),tint=Color.DarkGray)
+                IconButton(play,Modifier.size(72.dp).background(textColor,CircleShape)) {
+                    Icon(Icons.Rounded.PlayArrow,"Play",Modifier.size(48.dp),tint=surfaceTone(Color.DarkGray,Color.White))
                 }
                 IconButton({
                     starred=!starred
                     prefs.edit().putBoolean(artist.id,starred).apply()
-                },Modifier.background(Color.White.copy(.14f),CircleShape)) {
+                },Modifier.background(textColor.copy(.14f),CircleShape)) {
                     Icon(if(starred) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                         if(starred) "Remove favorite artist" else "Favorite artist")
                 }
@@ -242,16 +242,17 @@ private val artistRequests=Semaphore(2)
                 lerp(pixel,Color.Black,if(pixel.luminance()>.35f) .46f else .32f)
             }
         }
-        LazyColumn(Modifier.fillMaxSize().background(shade),contentPadding=PaddingValues(bottom=bottom)) {
+        val artistSurface=surfaceTone(shade,lerp(shade,Color.White,.9f))
+        LazyColumn(Modifier.fillMaxSize().background(artistSurface),contentPadding=PaddingValues(bottom=bottom)) {
             item {
-                ArtistHeader(detail,back,{play(0,detail.songs)},{play(0,detail.songs.shuffled())},shade,portrait) { photoRevision++ }
+                ArtistHeader(detail,back,{play(0,detail.songs)},{play(0,detail.songs.shuffled())},artistSurface,portrait) { photoRevision++ }
             }
             val albums=rememberedAlbums
             albums.firstOrNull()?.let { album ->
                 item {
                     Row(Modifier.padding(horizontal=20.dp,vertical=6.dp).fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp)).background(Color.White.copy(.10f))
-                        .border(1.dp,Color.White.copy(.13f),RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(22.dp)).background(surfaceTone(Color.White.copy(.10f)))
+                        .border(1.dp,textColor.copy(.13f),RoundedCornerShape(22.dp))
                         .clickable { openAlbum(album.cover) }.padding(12.dp),
                         verticalAlignment=Alignment.CenterVertically) {
                         Art(album.cover,Modifier.size(84.dp).clip(RoundedCornerShape(12.dp)))
@@ -267,7 +268,7 @@ private val artistRequests=Semaphore(2)
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
                     Text("Top Songs",Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.Bold)
-                    Text(detail.count,color=Color.LightGray,fontSize=13.sp)
+                    Text(detail.count,color=secondaryText,fontSize=13.sp)
                 }
             }
             itemsIndexed(detail.songs,key={_,s->s.uri.toString()}) { i,s ->
@@ -281,7 +282,7 @@ private val artistRequests=Semaphore(2)
                     }
                     Action(Icons.Rounded.MoreVert,"Song options") { options(s) }
                 }
-                Box(Modifier.padding(start=80.dp,end=20.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(.18f)))
+                Box(Modifier.padding(start=80.dp,end=20.dp).fillMaxWidth().height(1.dp).background(textColor.copy(.18f)))
             }
             if(albums.size>1) item {
                 Text("Albums",Modifier.padding(horizontal=16.dp),fontWeight=FontWeight.Bold,fontSize=21.sp)

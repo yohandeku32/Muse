@@ -19,8 +19,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.json.JSONArray
 
-private val card=Color(0xff232323)
-private val muted=Color(0xffb3b3b3)
+private val card:Color @Composable get()=surfaceTone(Color(0xff232323))
+private val muted:Color @Composable get()=surfaceTone(Color(0xffb3b3b3),secondaryText)
 private fun groupShape(first:Boolean,last:Boolean,outer:Int=20):RoundedCornerShape {
     val top=if(first) outer.dp else 5.dp
     val bottom=if(last) outer.dp else 5.dp
@@ -29,13 +29,13 @@ private fun groupShape(first:Boolean,last:Boolean,outer:Int=20):RoundedCornerSha
 
 @Composable internal fun TrackRow(track:Song,first:Boolean,last:Boolean,active:Boolean,liked:Boolean,
     play:()->Unit,options:()->Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).background(Color(0xff0c0c0e)).padding(vertical=1.5.dp)
+    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).background(pageColor).padding(vertical=1.5.dp)
         .clip(groupShape(first,last)).background(card).clickable(onClick=play)
         .padding(start=10.dp,end=3.dp).heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically) {
         Box {
             Art(track,Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
             if(active) Box(Modifier.size(44.dp).background(Color.Black.copy(.44f),RoundedCornerShape(8.dp)),Alignment.Center) {
-                Icon(Icons.Rounded.GraphicEq,"Now playing",Modifier.size(22.dp))
+                Icon(Icons.Rounded.GraphicEq,"Now playing",Modifier.size(22.dp),tint=Color.White)
             }
         }
         Column(Modifier.weight(1f).padding(horizontal=11.dp,vertical=6.dp)) {
@@ -54,7 +54,7 @@ private fun groupShape(first:Boolean,last:Boolean,outer:Int=20):RoundedCornerSha
     val edge=30.dp
     val inner=7.dp
     val shape=if(left) RoundedCornerShape(edge,inner,inner,edge) else RoundedCornerShape(inner,edge,edge,inner)
-    Row(mod.heightIn(min=56.dp).clip(shape).background(Color(0xff2d2d2d)).clickable(onClick=click)
+    Row(mod.heightIn(min=56.dp).clip(shape).background(surfaceTone(Color(0xff2d2d2d),Color(0xffe5e5ec))).clickable(onClick=click)
         .padding(horizontal=6.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.Center) {
         Icon(icon,null,Modifier.size(20.dp))
@@ -107,10 +107,10 @@ internal fun filterTracks(songs:List<Song>,filter:SongFilter?,lists:SharedPrefer
         dismiss()
     }
     ModalBottomSheet(onDismissRequest=dismiss,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),
-        containerColor=Color.Transparent,contentColor=Color(0xffededed),dragHandle=null,
+        containerColor=Color.Transparent,contentColor=surfaceTone(Color(0xffededed),Color(0xff1b1b21)),dragHandle=null,
         scrimColor=Color.Black.copy(.48f)) {
         Column(Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=6.dp)
-            .clip(RoundedCornerShape(25.dp)).background(Color(0xff191919))
+            .clip(RoundedCornerShape(25.dp)).background(surfaceTone(Color(0xff191919),Color(0xfff2f2f6)))
             .verticalScroll(rememberScrollState()).padding(14.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
             if(track!=null) Row(Modifier.fillMaxWidth().padding(start=5.dp,top=4.dp,bottom=13.dp),
                 verticalAlignment=Alignment.CenterVertically) {
@@ -147,7 +147,7 @@ internal fun filterTracks(songs:List<Song>,filter:SongFilter?,lists:SharedPrefer
                     dismiss()
                 }
                 MenuRow(Icons.Rounded.MoreHoriz,"More") { panel="more" }
-                CompositionLocalProvider(LocalContentColor provides Color(0xffff918b)) {
+                CompositionLocalProvider(LocalContentColor provides deleteColor) {
                     MenuRow(Icons.Rounded.Delete,"Delete from device",last=true) { dismiss();deleteSong(track) }
                 }
             } else {

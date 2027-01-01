@@ -54,7 +54,7 @@ internal fun collectAlbums(library:List<Song>,order:AlbumOrder):List<AlbumCollec
     }
 }
 
-private val mutedAlbum=Color(0xffbcbcc0)
+private val mutedAlbum:Color @Composable get()=surfaceTone(Color(0xffbcbcc0),secondaryText)
 
 @Composable private fun AlbumArtwork(album:AlbumCollection,modifier:Modifier,px:Int) {
     // Reuse the player/library's bounded thumbnail cache and decode dispatcher.
@@ -87,7 +87,7 @@ private val mutedAlbum=Color(0xffbcbcc0)
         Text(if(count==1) "1 Album" else "$count Albums",Modifier.weight(1f),fontSize=14.sp,color=mutedAlbum)
         Box {
             TextButton(onClick={menu=true},contentPadding=PaddingValues(horizontal=8.dp)) {
-                Text(order.label,color=Color.White,fontSize=13.sp)
+                Text(order.label,color=textColor,fontSize=13.sp)
                 Icon(Icons.Rounded.ExpandMore,"Sort albums",Modifier.size(18.dp),tint=mutedAlbum)
             }
             DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
@@ -98,10 +98,10 @@ private val mutedAlbum=Color(0xffbcbcc0)
             }
         }
         IconButton(onClick={layout(true)},modifier=Modifier.size(44.dp)) {
-            Icon(Icons.Rounded.GridView,"Grid view",tint=if(grid) Color.White else mutedAlbum.copy(.55f))
+            Icon(Icons.Rounded.GridView,"Grid view",tint=if(grid) textColor else mutedAlbum.copy(.55f))
         }
         IconButton(onClick={layout(false)},modifier=Modifier.size(44.dp)) {
-            Icon(Icons.Rounded.ViewList,"List view",tint=if(!grid) Color.White else mutedAlbum.copy(.55f))
+            Icon(Icons.Rounded.ViewList,"List view",tint=if(!grid) textColor else mutedAlbum.copy(.55f))
         }
     }
 }
@@ -129,7 +129,7 @@ private val mutedAlbum=Color(0xffbcbcc0)
         } else LazyColumn(state=listState,contentPadding=PaddingValues(top=8.dp,bottom=bottom),
             verticalArrangement=Arrangement.spacedBy(3.dp)) {
             items(albums,key={it.key},contentType={"album-row"}) { album ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xff202022))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(surfaceTone(Color(0xff202022)))
                     .clickable { open(album) }.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
                     AlbumArtwork(album,Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)),160)
                     Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
@@ -166,12 +166,12 @@ private val mutedAlbum=Color(0xffbcbcc0)
     }
     val total=remember(album) { album.tracks.sumOf { it.duration } }
     val shape=RoundedCornerShape(10.dp)
-    LazyColumn(Modifier.fillMaxSize().background(Color(0xff090909)),contentPadding=PaddingValues(bottom=bottom)) {
+    LazyColumn(Modifier.fillMaxSize().background(surfaceTone(Color(0xff090909),Color(0xfff3f3f7))),contentPadding=PaddingValues(bottom=bottom)) {
         item(key="album-header") {
             Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=20.dp),
                 horizontalAlignment=Alignment.CenterHorizontally) {
                 AlbumArtwork(album,Modifier.widthIn(max=360.dp).fillMaxWidth(.75f).aspectRatio(1f)
-                    .clip(shape).border(1.dp,Color.White.copy(.12f),shape),900)
+                    .clip(shape).border(1.dp,textColor.copy(.12f),shape),900)
                 Text(album.title,Modifier.padding(top=12.dp),fontSize=23.sp,lineHeight=27.sp,fontWeight=FontWeight.Bold,
                     textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
                 Row(Modifier.padding(top=5.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -179,7 +179,7 @@ private val mutedAlbum=Color(0xffbcbcc0)
                     Row(horizontalArrangement=Arrangement.spacedBy((-6).dp)) {
                         names.forEach { name ->
                             val portrait=AppleArtistPortraitLoader.cached(name)
-                            Box(Modifier.size(24.dp).clip(RoundedCornerShape(50)).background(Color(0xff393939))
+                            Box(Modifier.size(24.dp).clip(RoundedCornerShape(50)).background(surfaceTone(Color(0xff393939),Color(0xffe0e0e6)))
                                 .border(1.dp,Color.Black,RoundedCornerShape(50)),Alignment.Center) {
                                 if(portrait!=null) Image(portrait.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
                                 else Text(name.take(1).uppercase(),fontSize=12.sp)
@@ -193,16 +193,16 @@ private val mutedAlbum=Color(0xffbcbcc0)
                 Row(Modifier.padding(top=16.dp).widthIn(max=300.dp).fillMaxWidth(.71f).height(56.dp),
                     horizontalArrangement=Arrangement.spacedBy(3.dp)) {
                     Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp,7.dp,7.dp,28.dp))
-                        .background(Color(0xff303030)).clickable(onClick=shuffle),Alignment.Center) {
+                        .background(surfaceTone(Color(0xff303030),Color(0xffe2e2e8))).clickable(onClick=shuffle),Alignment.Center) {
                         Icon(Icons.Rounded.Shuffle,"Shuffle album",Modifier.size(20.dp))
                     }
-                    Row(Modifier.weight(2f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(Color.White)
+                    Row(Modifier.weight(2f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(textColor)
                         .clickable { play(0) },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
-                        Icon(Icons.Rounded.PlayArrow,"Play album",Modifier.size(20.dp),tint=Color.Black)
-                        Text("Play",Modifier.padding(start=6.dp),color=Color.Black,fontWeight=FontWeight.Medium)
+                        Icon(Icons.Rounded.PlayArrow,"Play album",Modifier.size(20.dp),tint=surfaceTone(Color.Black,Color.White))
+                        Text("Play",Modifier.padding(start=6.dp),color=surfaceTone(Color.Black,Color.White),fontWeight=FontWeight.Medium)
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp,28.dp,28.dp,7.dp))
-                        .background(Color(0xff303030)).clickable(onClick=add),Alignment.Center) {
+                        .background(surfaceTone(Color(0xff303030),Color(0xffe2e2e8))).clickable(onClick=add),Alignment.Center) {
                         Icon(Icons.Rounded.Add,"Add album to queue")
                     }
                 }
@@ -213,7 +213,7 @@ private val mutedAlbum=Color(0xffbcbcc0)
             val top=if(i==0) 20.dp else 5.dp
             val end=if(i==album.tracks.lastIndex) 20.dp else 5.dp
             Row(Modifier.padding(horizontal=12.dp).padding(bottom=2.dp).fillMaxWidth()
-                .clip(RoundedCornerShape(top,top,end,end)).background(Color(0xff171717))
+                .clip(RoundedCornerShape(top,top,end,end)).background(surfaceTone(Color(0xff171717)))
                 .clickable { play(i) }.heightIn(min=56.dp).padding(start=8.dp),
                 verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.width(36.dp),Alignment.Center) {

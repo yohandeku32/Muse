@@ -1,6 +1,7 @@
 package com.yohandeku.muse
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.selection.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
@@ -17,16 +18,16 @@ import androidx.compose.ui.unit.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun SettingsSheet(accent:Color,progress:ArtistProgress,enabled:Boolean,
-    online:Boolean,full:Boolean,scanning:Boolean,dismiss:()->Unit,toggleCache:()->Unit,
+    online:Boolean,full:Boolean,scanning:Boolean,onLight:(Boolean)->Unit,dismiss:()->Unit,toggleCache:()->Unit,
     toggleArt:()->Unit,toggleMode:()->Unit,scan:()->Unit,log:()->Unit) {
-    val highlight=lerp(accent,Color.White,.67f)
-    val muted=Color.White.copy(.73f)
-    val tile=Color.White.copy(.075f)
+    val highlight=lerp(accent,textColor,.67f)
+    val muted=textColor.copy(.73f)
+    val tile=textColor.copy(.075f)
     ModalBottomSheet(onDismissRequest=dismiss,containerColor=Color.Transparent,
-        contentColor=Color.White,dragHandle=null,shape=RectangleShape,
+        contentColor=textColor,dragHandle=null,shape=RectangleShape,
         sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),scrimColor=Color.Black.copy(.48f)) {
         Column(Modifier.padding(horizontal=14.dp).padding(bottom=8.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(32.dp)).background(lerp(Color(0xff212124),accent,.13f))
+            .clip(RoundedCornerShape(32.dp)).background(lerp(surfaceTone(Color(0xff212124)),accent,.13f))
             .verticalScroll(rememberScrollState()).padding(16.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text("Settings",Modifier.weight(1f).padding(start=6.dp),fontWeight=FontWeight.Bold,fontSize=25.sp)
@@ -34,7 +35,24 @@ import androidx.compose.ui.unit.*
                     Icon(Icons.Rounded.Close,"Close settings")
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            val light=LocalLight.current
+            Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=12.dp).clip(CircleShape)
+                .background(tile).padding(4.dp).selectableGroup()) {
+                for(day in listOf(true,false)) {
+                    val chosen=light==day
+                    Row(Modifier.weight(1f).heightIn(min=46.dp).clip(CircleShape)
+                        .background(if(chosen) highlight else Color.Transparent)
+                        .selectable(selected=chosen,role=androidx.compose.ui.semantics.Role.RadioButton,
+                            onClick={ onLight(day) }),horizontalArrangement=Arrangement.Center,
+                        verticalAlignment=Alignment.CenterVertically) {
+                        val labelColor=if(chosen) surfaceTone(Color.Black,Color.White) else textColor
+                        Icon(if(day) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,null,
+                            modifier=Modifier.size(19.dp),tint=labelColor)
+                        Text(if(day) "Light" else "Dark",Modifier.padding(start=8.dp),
+                            fontWeight=FontWeight.SemiBold,color=labelColor)
+                    }
+                }
+            }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(
                 Brush.linearGradient(listOf(highlight.copy(.18f),tile))).padding(16.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
@@ -46,7 +64,7 @@ import androidx.compose.ui.unit.*
                 Text("Artists with a photo or logo",color=muted,fontSize=13.sp)
                 Spacer(Modifier.height(13.dp))
                 val fraction=progress.saved.toFloat()/progress.total.coerceAtLeast(1)
-                Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(Color.White.copy(.15f))) {
+                Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(textColor.copy(.15f))) {
                     Box(Modifier.fillMaxWidth(fraction.coerceIn(0f,1f)).fillMaxHeight().clip(CircleShape).background(highlight))
                 }
                 Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.SpaceBetween) {
@@ -75,7 +93,7 @@ import androidx.compose.ui.unit.*
                         Text(label,fontWeight=FontWeight.Medium,fontSize=15.sp)
                         if(note!=null) Text(note,color=muted,fontSize=12.sp,lineHeight=16.sp)
                     }
-                    if(checked!=null) Switch(checked,null,colors=SwitchDefaults.colors(checkedTrackColor=highlight,checkedThumbColor=Color.Black))
+                    if(checked!=null) Switch(checked,null,colors=SwitchDefaults.colors(checkedTrackColor=highlight,checkedThumbColor=surfaceTone(Color.Black,Color.White)))
                     else Icon(Icons.Rounded.ChevronRight,null,tint=muted)
                 }
             }
