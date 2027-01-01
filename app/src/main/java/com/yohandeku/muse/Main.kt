@@ -1509,7 +1509,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 translationY=-76.dp.toPx()*open.value
                 alpha=(1f-open.value/.24f).coerceIn(0f,1f)
             }.clip(CircleShape)
-            .background(Brush.horizontalGradient(listOf(surfaceTone(lerp(dark,tint,.12f),lerp(Color.White,accent,.14f)),surfaceTone(dark))))
+            .then(if(LocalLight.current) Modifier.border(1.dp,Color.Black.copy(.10f),CircleShape) else Modifier)
+            .background(Brush.horizontalGradient(listOf(surfaceTone(lerp(dark,tint,.12f),lerp(Color.White,accent,.14f)),surfaceTone(dark,lerp(Color.White,accent,.065f)))))
             .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end=10.dp)) {
                 Text(song.title,Modifier.songScroll(),fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)

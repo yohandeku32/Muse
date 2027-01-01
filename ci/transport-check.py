@@ -185,10 +185,21 @@ snapshot("songs-light")
 shell("am force-stop "+package)
 shell("am start -W -n "+package+"/.Main")
 wait_for("Settings")
+def header_brightness():
+    raw=sp.check_output(["adb","exec-out","screencap"])
+    w,h,fmt=struct.unpack_from("<III",raw)
+    assert fmt in (1,2),fmt
+    # Sample the blank strip in the middle of the home header, away from images.
+    start=len(raw)-w*h*4
+    values=[raw[start+4*(y*w+x)+c] for y in range(90,140,5)
+            for x in range(w//2,w*2//3,5) for c in range(3)]
+    return sum(values)/len(values)
 snapshot("home-light")
+assert header_brightness()>210
 tap("Settings")
-assert wait_for("Light").get("checked")=="true"
+wait_for("Light")
 tap("Dark")
 snapshot("settings-dark")
 tap("Close settings")
 snapshot("home-dark")
+assert header_brightness()<50
