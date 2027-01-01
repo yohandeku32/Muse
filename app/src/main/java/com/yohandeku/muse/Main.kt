@@ -31,6 +31,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1449,11 +1450,48 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val density=LocalDensity.current.density
         // Keep gesture input outside animated layers so the moving artwork never rescales drag deltas.
         val slide = if(up || sheet.value!=0f) Modifier else Modifier.panelSwipe(open,h*.80f) { expanded=it }
+        if(!closed) Box(Modifier.fillMaxSize().then(slide).drawWithCache {
+            // Reveal the opaque artwork blur from the mini pill. Read progress at
+            // draw time so reversing the gesture never starts a second animation.
+            val outline=Path()
+            onDrawWithContent {
+                val progress=open.value.coerceIn(0f,1f)
+                if(progress>=1f) {
+                    drawContent()
+                } else {
+                    val compact=1f-(progress/.24f).coerceIn(0f,1f)
+                    val inset=14.dp.toPx()*compact
+                    val radius=32.dp.toPx()*(1f-progress)
+                    outline.reset()
+                    outline.addRoundRect(androidx.compose.ui.geometry.RoundRect(
+                        inset,miniY.toPx()*(1f-progress),size.width-inset,
+                        size.height-(size.height-(miniY+64.dp).toPx())*compact,
+                        androidx.compose.ui.geometry.CornerRadius(radius,radius)
+                    ))
+                    clipPath(outline) { this@onDrawWithContent.drawContent() }
+                }
+            }
+        }.background(Color.Black)) {
+            // Read the continuous pager fraction only in the layer, not in the
+            // composition containing the entire library and playback controls.
+            val pair by remember(pager,queue.size) {
+                derivedStateOf {
+                    val current=pager.currentPage.coerceIn(queue.indices)
+                    val other=(current+pager.currentPageOffsetFraction.compareTo(0f)).coerceIn(queue.indices)
+                    minOf(current,other) to maxOf(current,other)
+                }
+            }
+            val (low,high)=pair
+            Glow(queue[low],if(low==index) movingTone else null) { 1f }
+            if(high!=low) Glow(queue[high],if(high==index) movingTone else null) {
+                (pager.currentPage-low+pager.currentPageOffsetFraction).coerceIn(0f,1f)
+            }
+        }
         if(!opened) Row(Modifier.offset(14.dp,miniY).width(width-28.dp).height(64.dp)
             .then(slide)
             .graphicsLayer {
                 translationY=-76.dp.toPx()*open.value
-                alpha=(1f-open.value*2f).coerceIn(0f,1f)
+                alpha=(1f-open.value/.24f).coerceIn(0f,1f)
             }.clip(CircleShape)
             .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark)))
             .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -1484,22 +1522,6 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             IconButton({ move(1) }, Modifier.playbackBounce(nextPress), interactionSource = nextPress) {
                 Icon(Icons.Rounded.SkipNext,"Next")
-            }
-        }
-        if(!closed) Box(Modifier.fillMaxSize().graphicsLayer { alpha=open.value }.background(Color.Black).then(slide)) {
-            // Read the continuous pager fraction only in the layer, not in the
-            // composition containing the entire library and playback controls.
-            val pair by remember(pager,queue.size) {
-                derivedStateOf {
-                    val current=pager.currentPage.coerceIn(queue.indices)
-                    val other=(current+pager.currentPageOffsetFraction.compareTo(0f)).coerceIn(queue.indices)
-                    minOf(current,other) to maxOf(current,other)
-                }
-            }
-            val (low,high)=pair
-            Glow(queue[low],if(low==index) movingTone else null) { 1f }
-            if(high!=low) Glow(queue[high],if(high==index) movingTone else null) {
-                (pager.currentPage-low+pager.currentPageOffsetFraction).coerceIn(0f,1f)
             }
         }
         val panelH=height*.57f
