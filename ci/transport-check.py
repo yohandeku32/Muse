@@ -53,11 +53,16 @@ finally:
     shell("input motionevent UP 350 330")
 time.sleep(1)
 wait_for("Options")
-shell("input keyevent 4")
+fall=sp.Popen(["adb","shell","input swipe 350 280 350 1480 3500"])
+time.sleep(1.6)
+snapshot("midfall")
+assert fall.wait()==0
 wait_for("Sort songs")
 time.sleep(.7)
 rise=sp.Popen(["adb","shell","input swipe 235 1320 235 60 3800"])
-time.sleep(3.1)
+time.sleep(1.6)
+snapshot("midrise")
+time.sleep(1.3)
 snapshot("rising")
 assert rise.wait()==0
 wait_for("Options")
