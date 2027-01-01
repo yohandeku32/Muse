@@ -46,15 +46,64 @@ import androidx.media3.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
+// Called on the Media3 loader thread. An open failure can be wrapped by ContentDataSource.
+internal fun openLocalAudio(open:()->Long, retry:()->Long?):Long {
+    try { return open() }
+    catch(failure:java.io.IOException) {
+        val causes=generateSequence<Throwable>(failure) { it.cause }.take(8).toList()
+        if(causes.none { it is java.io.FileNotFoundException } ||
+            causes.any { it is SecurityException } || Thread.currentThread().isInterrupted) throw failure
+        return retry() ?: throw failure
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class LocalAudioSource(
+    private val resolver:ContentResolver,
+    private val source:androidx.media3.datasource.DataSource
+):androidx.media3.datasource.DataSource by source {
+    override fun open(spec:androidx.media3.datasource.DataSpec):Long {
+        val uri=spec.uri
+        val id=uri.lastPathSegment?.toLongOrNull() ?: return source.open(spec)
+        if(uri!=ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,id))
+            return source.open(spec)
+        return openLocalAudio({ source.open(spec) }) {
+            source.close()
+            val volume=try {
+                resolver.query(uri,arrayOf(MediaStore.MediaColumns.VOLUME_NAME),null,null,null)?.use {
+                    if(it.moveToFirst()) it.getString(0) else null
+                }
+            } catch(_:SecurityException) { throw androidx.media3.datasource.DataSourceException(
+                PlaybackException.ERROR_CODE_IO_NO_PERMISSION) }
+              catch(_:RuntimeException) { null }
+            if(volume.isNullOrBlank() || volume==MediaStore.VOLUME_EXTERNAL ||
+                Thread.currentThread().isInterrupted) {
+                PlaybackLog.record("OPEN missing or unavailable MediaStore row")
+                return@openLocalAudio null
+            }
+            val alternate=ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume),id)
+            PlaybackLog.record("OPEN 2005 retry on original volume")
+            source.open(spec.withUri(alternate)).also { PlaybackLog.record("OPEN volume retry succeeded") }
+        }
+    }
+}
+
 class Playback : MediaSessionService() {
     private val serviceScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var artworkJob:Job?=null
     private var lastCover:MediaItem?=null
     private lateinit var session: MediaSession
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         PlaybackLog.install(this)
-        val player = ExoPlayer.Builder(this).build().apply {
+        val defaults=androidx.media3.datasource.DefaultDataSource.Factory(this)
+        val audioSources=androidx.media3.datasource.DataSource.Factory {
+            LocalAudioSource(contentResolver,defaults.createDataSource())
+        }
+        val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(audioSources))
+            .build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
         }
@@ -869,6 +918,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 taps.reset()
                 showPause=false
                 errorNotice?.cancel()
+                if(error.errorCode==PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND && !p.playWhenReady && !pausing)
+                    return
                 if(pausing) {
                     p.pause()
                     return
@@ -880,7 +931,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     if(!p.isConnected || p.currentMediaItemIndex!=failedIndex ||
                         p.currentMediaItem?.mediaId!=failedId || p.playerError==null) return@launch
                     val name=error.errorCodeName.removePrefix("ERROR_CODE_").replace('_',' ')
-                    android.widget.Toast.makeText(context,"Playback error ${error.errorCode} · $name",
+                    val notice=if(error.errorCode==PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+                        "Song unavailable (2005). Check storage or use Scan again."
+                        else "Playback error ${error.errorCode} · $name"
+                    android.widget.Toast.makeText(context,notice,
                         android.widget.Toast.LENGTH_LONG).show()
                 }
             }
