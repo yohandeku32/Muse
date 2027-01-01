@@ -691,26 +691,29 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     }
     fun toggle() {
         cancelSkip()
-        if(!p.isConnected) return
-        val wait=taps.tap(SystemClock.uptimeMillis(),showPause)
+        if(!p.isConnected || p.mediaItemCount==0) return
+        // Toggle the current controller request, never the last rendered icon.
+        val wait=taps.tap(SystemClock.uptimeMillis(),p.wantsPlayback())
         showPause=taps.target
-        // One main-thread job per window. Never cancel or restart it on another tap.
         if(pendingTap?.isActive==true) return
         pendingTap=scope.launch(start=CoroutineStart.UNDISPATCHED) {
-            if(wait>0L) {
-                delay(wait)
-                // Drain a burst before issuing another audio focus change.
-                delay(70)
+            if(wait>0L) delay(wait)
+            if(!taps.pending || !p.isConnected || p.mediaItemCount==0) {
+                taps.reset()
+                showPause=p.isConnected && p.wantsPlayback()
+                return@launch
             }
-            if(!taps.pending || !p.isConnected) { taps.reset(); showPause=p.wantsPlayback(); return@launch }
             val target=taps.consume(SystemClock.uptimeMillis())
+            // A queued tap can race the acknowledgement of the previous command.
+            // Deliver the final request even when the controller still reports it.
             when(playbackAction(p.playbackState,p.playWhenReady,target)) {
                 PlaybackAction.PREPARE -> { p.prepare(); p.play() }
-                PlaybackAction.RESTART -> { p.seekToDefaultPosition(); p.prepare(); p.play() }
+                PlaybackAction.RESTART -> { p.seekToDefaultPosition(); p.play() }
                 PlaybackAction.PLAY -> p.play()
                 PlaybackAction.PAUSE -> p.pause()
-                PlaybackAction.NONE -> Unit
+                PlaybackAction.NONE -> if(target) p.play() else p.pause()
             }
+            showPause=p.wantsPlayback()
         }
     }
     fun select(i:Int) {
