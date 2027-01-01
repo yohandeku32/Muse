@@ -14,6 +14,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -47,6 +48,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
 class Playback : MediaSessionService() {
+    private val artworkScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+    private var artworkJob:Job?=null
+    private var lastCover:MediaItem?=null
     private lateinit var session: MediaSession
     override fun onCreate() {
         super.onCreate()
@@ -54,10 +58,43 @@ class Playback : MediaSessionService() {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
         }
+        player.addListener(object:Player.Listener {
+            override fun onMediaItemTransition(item:MediaItem?,reason:Int) {
+                artworkJob?.cancel()
+                val previous=lastCover
+                if(item==null || item.mediaMetadata.artworkData!=null) return
+                artworkJob=artworkScope.launch {
+                    val bytes=withContext(artIO) {
+                        try {
+                            val cover=contentResolver.loadThumbnail(Uri.parse(item.mediaId),Size(384,384),null)
+                            java.io.ByteArrayOutputStream().use { out ->
+                                if(cover.compress(Bitmap.CompressFormat.JPEG,84,out)) out.toByteArray() else null
+                            }
+                        } catch(e:CancellationException) { throw e }
+                        catch(_:Exception) { null }
+                    } ?: return@launch
+                    if(player.currentMediaItem!=item) return@launch
+                    // Keep the bitmap payload on the current timeline entry only.
+                    if(previous!=null) {
+                        val old=(0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it)==previous }
+                        if(old!=null && old!=player.currentMediaItemIndex) {
+                            val clean=previous.mediaMetadata.buildUpon().setArtworkData(null,null).build()
+                            player.replaceMediaItem(old,previous.buildUpon().setMediaMetadata(clean).build())
+                        }
+                    }
+                    val metadata=item.mediaMetadata.buildUpon()
+                        .setArtworkData(bytes,MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()
+                    val decorated=item.buildUpon().setMediaMetadata(metadata).build()
+                    lastCover=decorated
+                    player.replaceMediaItem(player.currentMediaItemIndex,decorated)
+                }
+            }
+        })
         session = MediaSession.Builder(this, player).build()
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
     override fun onDestroy() {
+        artworkScope.cancel()
         session.player.release()
         session.release()
         super.onDestroy()
@@ -100,13 +137,13 @@ private enum class SongOrder(val label:String) {
 data class Song(val uri: Uri, val title: String, val artist: String, val album: String, val duration:Long=0L, val albumId:Long=0L, val trackNumber:Int=0) {
     fun item() = MediaItem.Builder().setMediaId(uri.toString()).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
-            .setAlbumTitle(album).setArtworkUri(uri).build()).build()
+            .setAlbumTitle(album).build()).build()
 }
 
 fun Context.scan() = buildList {
     val base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     contentResolver.query(base, arrayOf("_id","title","artist","album","duration","album_id","track"),
-        "is_music != 0 AND duration >= 30000", null, "date_added DESC")?.use {
+        "is_music != 0 AND duration >= 30000", null, "date_added DESC, _id DESC")?.use {
         while (it.moveToNext()) add(Song(ContentUris.withAppendedId(base,it.getLong(0)),
             it.getString(1) ?: "Untitled",it.getString(2) ?: "Unknown",it.getString(3) ?: "",it.getLong(4),it.getLong(5),it.getInt(6)))
     }
@@ -121,7 +158,7 @@ class Main : ComponentActivity() {
         super.onCreate(state)
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
-        future.addListener({ controller = future.get() }, mainExecutor)
+        future.addListener({ if(!isDestroyed && !future.isCancelled) controller = runCatching { future.get() }.getOrNull() }, mainExecutor)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xffffc5b6))) {
                 Surface(contentColor=Color.White,modifier=Modifier.fillMaxSize(),color=Color(0xff030713)) {
@@ -217,7 +254,7 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
 
     // Pool neighbouring hues across the red wraparound. Ignore tiny highlights.
     val nearWhite=isLightCover(pixels)
-    val solid=if(cache && !nearWhite) solidLightBackdrop(pixels,n)?.let { Color(it) } else null
+    val solid=if(cache) solidLightBackdrop(pixels,n)?.let { Color(it) } else null
     val light=solid!=null || nearWhite
     val votes=FloatArray(24)
     val bins=IntArray(pixels.size) { -1 }
@@ -247,7 +284,16 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
         count++
     }
     count=count.coerceAtLeast(1)
-    val accent=Color(red/count,green/count,blue/count)
+    val accent=if(nearWhite) {
+        val bright=pixels.filter { c ->
+            val r=c shr 16 and 255
+            val g=c shr 8 and 255
+            val b=c and 255
+            c ushr 24>=128 && 2126*r+7152*g+722*b>=2040000 && maxOf(r,g,b)-minOf(r,g,b)<=52
+        }
+        fun mean(shift:Int)=bright.sumOf { it shr shift and 255 }/bright.size
+        Color(mean(16),mean(8),mean(0))
+    } else Color(red/count,green/count,blue/count)
     if(!cache) return CoverTone(accent,src,light)
     repeat(6) { pass ->
         pixels=IntArray(n*n) { pos ->
@@ -296,12 +342,12 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
     Box(Modifier.fillMaxSize().graphicsLayer { alpha=opacity() }.background(Color(0xff191919))) {
         val solid=sourceTone?.solid
         if(solid!=null) {
-            val lower=lerp(solid,Color.White,.12f)
+            val lower=solid
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                 0f to solid, .56f to solid, 1f to lerp(lower,hue,.045f))))
         } else if(light) {
-            val paper=lerp(Color(0xfff1f4f6),hue,.075f)
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xfffafbfc),paper,lerp(paper,Color.White,.36f)))))
+            val paper=sourceTone?.accent ?: hue
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(paper,lerp(paper,Color.White,.10f)))))
         } else {
         if(texture!=null) Image(texture.asImageBitmap(),null,Modifier.fillMaxSize().graphicsLayer {
             val angle=phase.value
@@ -340,15 +386,31 @@ private fun Modifier.playbackBounce(source: MutableInteractionSource): Modifier 
 @Composable fun Action(icon:ImageVector,label:String,click:()->Unit) {
     IconButton(click) { Icon(icon,label) }
 }
+@Composable private fun Modifier.songScroll():Modifier {
+    var width by remember { mutableIntStateOf(0) }
+    var available by remember { mutableIntStateOf(0) }
+    return onSizeChanged { available=it.width }
+        .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            if(width>available && size.width>0f) {
+                val edge=(12.dp.toPx()/size.width).coerceAtMost(.25f)
+                drawRect(Brush.horizontalGradient(0f to Color.Transparent,edge to Color.Black,
+                    1f-edge to Color.Black,1f to Color.Transparent),blendMode=BlendMode.DstIn)
+            }
+        }.basicMarquee(iterations=Int.MAX_VALUE,velocity=24.dp)
+        .onSizeChanged { width=it.width }
+}
+
 @Composable fun Info(song:Song,mod:Modifier,small:Boolean=false,collapse:Float=0f) {
     Column(mod) {
         val title=song.title.substringBefore(" (")
-        Text(if(small) song.title else title,fontSize=if(small) 15.sp else (28f-13f*collapse).sp,
+        Text(if(small) song.title else title,Modifier.songScroll(),fontSize=if(small) 15.sp else (28f-13f*collapse).sp,
             overflow=TextOverflow.Ellipsis,color=LocalContentColor.current,lineHeight=if(small) 19.sp else 30.sp,
             fontWeight=FontWeight.Bold,maxLines=1)
         if(!small && title!=song.title && collapse<1f) Text(song.title.substringAfter(" (").removeSuffix(")"),
-            modifier=Modifier.height(22.dp*(1f-collapse)).alpha(1f-collapse),fontSize=19.sp,lineHeight=22.sp,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
-        Text(song.artist,color=LocalContentColor.current.copy(.81f),maxLines=1,overflow=TextOverflow.Ellipsis,
+            modifier=Modifier.height(22.dp*(1f-collapse)).alpha(1f-collapse).songScroll(),fontSize=19.sp,lineHeight=22.sp,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
+        Text(song.artist,Modifier.songScroll(),color=LocalContentColor.current.copy(.81f),maxLines=1,overflow=TextOverflow.Ellipsis,
             fontSize=if(small) 13.sp else (16f-3f*collapse).sp)
     }
 }
@@ -638,7 +700,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     }
     fun toggle() {
         cancelSkip()
-        val wait=taps.tap(SystemClock.uptimeMillis(),showPause)
+        if(!p.isConnected) return
+        val wait=taps.tap(SystemClock.uptimeMillis(),p.wantsPlayback())
         showPause=taps.target
         // One main-thread job per window. Never cancel or restart it on another tap.
         if(pendingTap?.isActive==true) return
@@ -648,12 +711,12 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             val target=taps.consume(SystemClock.uptimeMillis())
             when(playbackAction(p.playbackState,p.playWhenReady,target)) {
                 PlaybackAction.PREPARE -> { p.prepare(); p.play() }
-                PlaybackAction.RESTART -> { p.seekToDefaultPosition(); p.play() }
+                PlaybackAction.RESTART -> { p.seekToDefaultPosition(); p.prepare(); p.play() }
                 PlaybackAction.PLAY -> p.play()
                 PlaybackAction.PAUSE -> p.pause()
                 PlaybackAction.NONE -> {
                     // A remote controller can still be reporting the previous command.
-                    if(wait>0L) { if(target) p.play() else p.pause() }
+                    if(target) p.play() else p.pause()
                 }
             }
         }
@@ -664,7 +727,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             pendingTap?.cancel()
             taps.reset()
             p.seekToDefaultPosition(i)
-            if(p.playbackState==Player.STATE_IDLE) p.prepare()
+            if(p.playbackState==Player.STATE_IDLE || p.playbackState==Player.STATE_ENDED) p.prepare()
             p.play()
         }
     }
@@ -695,13 +758,21 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val map = library.associateBy { it.uri.toString() }
         val existing = (0 until p.mediaItemCount).mapNotNull { map[p.getMediaItemAt(it).mediaId] }
         if(existing.isNotEmpty() && existing.size==p.mediaItemCount) queue=existing
-        else p.setMediaItems(queue.map { it.item() })
+        else p.setMediaItems(queue.map { it.item() },0,0L)
         val listener = object:Player.Listener {
             override fun onEvents(player:Player,events:Player.Events) {
                 if(!taps.pending && (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
                     events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))) showPause=p.wantsPlayback()
             }
             override fun onIsPlayingChanged(isPlaying:Boolean) { playing=isPlaying }
+            override fun onPlaybackStateChanged(state:Int) {
+                if(state==Player.STATE_ENDED && p.playWhenReady && p.hasNextMediaItem() &&
+                    p.repeatMode==Player.REPEAT_MODE_OFF) {
+                    p.seekToNextMediaItem()
+                    p.prepare()
+                    p.play()
+                }
+            }
             override fun onMediaItemTransition(item:MediaItem?,reason:Int) {
                 // Explicit track changes already cancel taps. Preserve the user's
                 // intent across automatic transitions and repeat callbacks.
@@ -745,7 +816,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
     }
     LaunchedEffect(index,queue) {
-        for(offset in listOf(0,1,-1,2,3,4)) {
+        for(offset in listOf(0,-1,1,2,3,4)) {
             val track=queue.getOrNull(index+offset) ?: continue
             readArt(context.contentResolver,track,160)
             if(offset<=1) readArt(context.contentResolver,track,1000)
@@ -873,11 +944,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
         val miniY=height-bottom-136.dp
         fun startTrack(i:Int,tracks:List<Song> = shown) {
-            if(i !in tracks.indices) return
+            if(i !in tracks.indices || !p.isConnected) return
             pendingTap?.cancel()
             taps.reset()
             cancelSkip()
-            if(queue!=tracks) {
+            if(queue!=tracks || p.mediaItemCount!=tracks.size || p.getMediaItemAt(i).mediaId!=tracks[i].uri.toString() || p.playbackState==Player.STATE_IDLE) {
                 queue=tracks
                 index=i
                 p.setMediaItems(tracks.map { it.item() },i,0L)
@@ -1057,8 +1128,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             .background(Brush.horizontalGradient(listOf(lerp(dark,tint,.12f),dark)))
             .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { expanded=true }.padding(start=72.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end=10.dp)) {
-                Text(song.title,fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(song.artist,fontSize=13.sp,lineHeight=17.sp,color=tint,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(song.title,Modifier.songScroll(),fontSize=15.sp,lineHeight=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(song.artist,Modifier.songScroll(),fontSize=13.sp,lineHeight=17.sp,color=tint,maxLines=1,overflow=TextOverflow.Ellipsis)
                 val progress=produceState(0f,song,playing,p) {
                     do {
                         value=(p.currentPosition.toFloat()/p.duration.coerceAtLeast(1L)).coerceIn(0f,1f)
@@ -1114,6 +1185,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val targetY=(controlsY+top-square)/2*(1-mode)*(1-q)
         val fadeHeight=(displayWidth+(controlsY+16.dp-width)*mode*(1f-q))*(width/displayWidth)
         // Crossfade both static and moving covers into the same square mini artwork.
+        var keepDecoder by remember { mutableStateOf(false) }
+        LaunchedEffect(video,opened,closed) {
+            if(video!=null && opened) keepDecoder=true
+            else if(closed || video==null) { delay(8000); keepDecoder=false }
+        }
+        val localDecoder=if(keepDecoder) rememberVideoDecoder(context.applicationContext,false) else null
+        DisposableEffect(localDecoder) { onDispose { localDecoder?.release() } }
         val motionReady=remember(id,video,online,full) { mutableStateOf(false) }
         fun miniBlend():Float {
             val t=((.30f-open.value)/.23f).coerceIn(0f,1f)
@@ -1170,18 +1248,18 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     full=!full;prefs.edit().putBoolean("full",full).apply()
                 } }) {
                 Art(s,Modifier.fillMaxSize(),true)
-                if(s==song && (opened || warm) && (video!=null || (full && online))) {
-                    key(id,video) { MotionArt(song,video,motionReady) { movingTone=it } }
+                if(i==index && s==song && (opened || warm) && (video!=null || (full && online))) {
+                    key(id,video) { MotionArt(localDecoder,song,video,motionReady) { movingTone=it } }
                 }
                 if(mode>0f && !lightCover) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha=sheet.value }.background(Brush.verticalGradient(
-                    listOf(Color.Transparent,Color.Transparent,(staticTone?.solid ?: if(lightCover) Color.White else Color.Black).copy(.54f),(staticTone?.solid ?: if(lightCover) Color.White else Color.Black).copy(.82f)))))
+                    listOf(Color.Transparent,Color.Transparent,(staticTone?.solid ?: if(lightCover) accent else Color.Black).copy(.54f),(staticTone?.solid ?: if(lightCover) accent else Color.Black).copy(.82f)))))
             }
         }
 
         if(!closed) CompositionLocalProvider(LocalContentColor provides ink) {
-            Box(Modifier.offset { IntOffset(0,(controlsY+(1-open.value)*200.dp-12.dp*(1-q)).roundToPx()) }.fillMaxWidth().padding(horizontal=22.dp).graphicsLayer { alpha=queueVisibility(open.value) }) {
+            Box(Modifier.offset { IntOffset(0,(controlsY+(1-open.value)*(height-controlsY+32.dp)-12.dp*(1-q)).roundToPx()) }.fillMaxWidth().padding(horizontal=22.dp).graphicsLayer { alpha=open.value.coerceIn(0f,1f) }) {
                 // One row follows the drag all the way into the compact header.
                 val t = q*q*(3f-2f*q)
                 val reserve = (t / .72f).coerceIn(0f,1f)
@@ -1231,7 +1309,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             })
             Column(Modifier.offset { IntOffset(0,(height-(peek+(panelH-peek)*sheet.value)*open.value).roundToPx()) }.fillMaxWidth()
                 .height(maxOf(panelH,peek))
-                .graphicsLayer { alpha=queueVisibility(open.value) }
+                .graphicsLayer { alpha=open.value.coerceIn(0f,1f) }
                 .clip(RoundedCornerShape(topStart=28.dp,topEnd=28.dp))
                 .background(sheetTint)
                 .padding(start=22.dp,end=22.dp,bottom=bottom)) {
@@ -1304,11 +1382,18 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             enqueue={next ->
                 if(chosen!=null && p.isConnected && p.mediaItemCount==queue.size) {
                     cancelSkip()
+                    val ended=p.playbackState==Player.STATE_ENDED
                     val pos=if(next) p.currentMediaItemIndex+1 else queue.size
                     val updated=queue.toMutableList()
                     updated.add(pos,chosen)
                     p.addMediaItem(pos,chosen.item())
                     queue=updated
+                    if(ended) {
+                        p.pause()
+                        p.seekToDefaultPosition(pos)
+                        p.prepare()
+                        showPause=false
+                    }
                     android.widget.Toast.makeText(context,if(next) "Playing next" else "Added to end of queue",0).show()
                 } else android.widget.Toast.makeText(context,"Queue isn’t ready yet",0).show()
             },
