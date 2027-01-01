@@ -22,6 +22,13 @@ def elapsed():
     m,s=map(int,clock.split(":"))
     return m*60+s
 
+if Path("app/src/main/res/raw/live.mp4").exists():
+    start=elapsed()
+    for i in range(8):
+        snapshot("ambient"+str(i))
+        time.sleep(.49)
+    assert elapsed()>start
+
 def burst_check(count,expected_playing):
     shell("; ".join([f"input tap {play[0]} {play[1]}"]*count))
     time.sleep(.8)

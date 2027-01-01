@@ -592,11 +592,11 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
     }
 }
 
-@Composable private fun Glow(song:Song,live:CoverTone?,opacity:()->Float) {
+@Composable private fun Glow(song:Song,live:State<IntArray?>?,opacity:()->Float) {
     val sourceTone=coverTone(song)
     val base=sourceTone?.texture
-    val hue by animateColorAsState(live?.accent ?: sourceTone?.accent ?: Color.Gray,tween(920),label="Background hue")
-    val light=sourceTone?.light ?: (live?.light==true)
+    val hue by animateColorAsState(sourceTone?.accent ?: Color.Gray,tween(920),label="Background hue")
+    val light=sourceTone?.light ?: false
     val texture=base
     val motion=rememberInfiniteTransition(label="Drift")
     val phase=motion.animateFloat(0f,6.283185f,infiniteRepeatable(tween(16500,easing=LinearEasing)),label="Blur")
@@ -622,6 +622,7 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
             0f to Color.Black.copy(.40f),.26f to Color.Black.copy(.12f),
             .43f to Color.Black.copy(.50f),1f to Color.Black.copy(.75f))))
         }
+        if(live!=null) AmbientLight(live,light)
     }
 }
 
@@ -1156,10 +1157,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         when { options->options=false;up->up=false;expanded->expanded=false;else->query="" }
     }
     val playIcon = if(showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
-    var movingTone by remember(id,video,online,full) { mutableStateOf<CoverTone?>(null) }
+    val movingTone=remember(id,video,online,full) { mutableStateOf<IntArray?>(null) }
     val staticTone=coverTone(song)
-    val accent by animateColorAsState(movingTone?.accent ?: staticTone?.accent ?: Color(0xff666666),tween(880))
-    val lightCover=staticTone?.light ?: (movingTone?.light==true)
+    val accent by animateColorAsState(staticTone?.accent ?: Color(0xff666666),tween(880))
+    val lightCover=staticTone?.light ?: false
     val ink=if(lightCover) Color(0xff101215) else Color.White
     val tint=lerp(accent,Color.White,.74f)
     val highlight=if(lightCover) lerp(accent,Color.Black,if(accent.luminance()>.42f) .64f else .25f) else tint
@@ -1602,7 +1603,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 } }) {
                 Art(s,Modifier.fillMaxSize(),true)
                 if(allowMotion && i==index && s==song && (opened || warm) && (video!=null || (full && online))) {
-                    key(id,video) { MotionArt(localDecoder,song,video,motionReady) { movingTone=it } }
+                    key(id,video) { MotionArt(localDecoder,song,video,motionReady) { movingTone.value=it } }
                 }
                 if(mode>0f && !lightCover) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))

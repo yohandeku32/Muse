@@ -34,7 +34,7 @@ internal fun rememberVideoDecoder(context:android.content.Context,remote:Boolean
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun MotionArt(localPlayer:ExoPlayer?,song: Song, local: String?, motionReady:MutableState<Boolean>, onTone:(CoverTone?)->Unit) {
+internal fun MotionArt(localPlayer:ExoPlayer?,song: Song, local: String?, motionReady:MutableState<Boolean>, onTone:(IntArray?)->Unit) {
     val context = LocalContext.current.applicationContext
     var foreground by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
@@ -59,7 +59,7 @@ internal fun MotionArt(localPlayer:ExoPlayer?,song: Song, local: String?, motion
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<Boolean>, onTone:(CoverTone?)->Unit,shared:ExoPlayer?=null) {
+private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<Boolean>, onTone:(IntArray?)->Unit,shared:ExoPlayer?=null) {
     val context=LocalContext.current.applicationContext
     val player=shared ?: rememberVideoDecoder(context,remote) ?: return
     var ratio by remember { mutableFloatStateOf(0f) }
@@ -98,27 +98,26 @@ private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<
     LaunchedEffect(ready,texture) {
         val view=texture ?: return@LaunchedEffect
         if(!ready) return@LaunchedEffect
-        delay(300)
-        var last:CoverTone?=null
+        val frame=Bitmap.createBitmap(32,32,Bitmap.Config.ARGB_8888)
+        val pixels=IntArray(1024)
+        val handler=android.os.Handler(android.os.Looper.getMainLooper())
+        var last:IntArray?=null
         while(isActive) {
+            val start=android.os.SystemClock.elapsedRealtime()
             try {
-                val frame=view.sampleArtwork()
-                if(frame!=null) {
-                    val sample=withContext(Dispatchers.Default) { analyzeCover(frame,cache=false) }
-                    ensureActive()
-                    val previous=last
-                    val next=if(previous==null) sample else sample.copy(
-                        light=previous.light,
-                        accent=androidx.compose.ui.graphics.lerp(previous.accent,sample.accent,.32f))
-                    if(previous==null || toneChanged(previous.accent.red, previous.accent.green, previous.accent.blue,
-                        next.accent.red, next.accent.green, next.accent.blue)) {
-                        last=next
-                        publish(next)
+                if(view.isShown && view.sampleArtwork(frame,handler)!=null) {
+                    val aspect=if(ratio>0 && view.width>0) ratio*view.height/view.width else 1f
+                    val next=withContext(Dispatchers.Default) {
+                        frame.getPixels(pixels,0,32,0,0,32,32)
+                        ambientZones(pixels,maxOf(1f,aspect),maxOf(1f,1f/aspect))
                     }
+                    if(!next.contentEquals(last)) { last=next; publish(next) }
                 }
             } catch(e:CancellationException) { throw e }
-            catch(_:RuntimeException) { /* A replaced decoder surface can miss a sample. */ }
-            delay(850)
+            catch(_:RuntimeException) { /* Surface was replaced during a copy. */ }
+            // One outstanding copy at most. Back off if the GPU is busy.
+            val cost=android.os.SystemClock.elapsedRealtime()-start
+            delay(if(cost>32) 100L else 64L-cost)
         }
     }
     val matrix=remember { android.graphics.Matrix() }
@@ -147,18 +146,18 @@ private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<
 }
 
 // Copy asynchronously from the decoder surface; never read a full-size bitmap on the UI thread.
-private suspend fun TextureView.sampleArtwork():Bitmap? {
+private suspend fun TextureView.sampleArtwork(bitmap:Bitmap,handler:android.os.Handler):Bitmap? {
     if(!isAvailable || !isAttachedToWindow) return null
     val input=surfaceTexture ?: return null
     val surface=android.view.Surface(input)
     if(!surface.isValid) { surface.release();return null }
-    val bitmap=Bitmap.createBitmap(40,40,Bitmap.Config.ARGB_8888)
+
     return suspendCancellableCoroutine { continuation ->
         try {
             PixelCopy.request(surface,bitmap,{ result ->
                 surface.release()
                 if(continuation.isActive) continuation.resume(if(result==PixelCopy.SUCCESS) bitmap else null)
-            },android.os.Handler(android.os.Looper.getMainLooper()))
+            },handler)
         } catch(_:RuntimeException) {
             surface.release()
             continuation.resume(null)
