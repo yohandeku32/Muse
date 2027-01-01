@@ -8,6 +8,7 @@ internal fun retryOutput(code:Int,requested:Boolean,alreadyRetried:Boolean):Bool
         PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
         PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED,
         PlaybackException.ERROR_CODE_DECODING_FAILED -> true
         else -> false
     }
