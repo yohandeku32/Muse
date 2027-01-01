@@ -1,6 +1,16 @@
 package com.yohandeku.muse
 
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+
+internal fun retryOutput(code:Int,requested:Boolean,alreadyRetried:Boolean):Boolean =
+    requested && !alreadyRetried && when(code) {
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED -> true
+        else -> false
+    }
 
 internal enum class PlaybackAction { PREPARE, RESTART, PLAY, PAUSE, NONE }
 

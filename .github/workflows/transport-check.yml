@@ -1,7 +1,7 @@
 name: Player drag and transport regression
 on:
   push:
-    branches: [fix/slow-swipe-playback, fix/resume-playback]
+    branches: [fix/slow-swipe-playback, fix/resume-playback, fix/player-output-errors]
 permissions:
   contents: read
 jobs:

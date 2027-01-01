@@ -1,10 +1,23 @@
 package com.yohandeku.muse
 
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackTapsTest {
+    @Test fun transientOutputErrorsRetryOnceOnlyWhileRequested() {
+        for(code in listOf(PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED)) {
+            assertTrue(retryOutput(code,true,false))
+            assertFalse(retryOutput(code,false,false))
+            assertFalse(retryOutput(code,true,true))
+        }
+        assertFalse(retryOutput(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,true,false))
+        assertFalse(retryOutput(PlaybackException.ERROR_CODE_IO_NO_PERMISSION,true,false))
+    }
     @Test fun bufferingCanPauseAndResumeWithoutPreparing() {
         assertEquals(PlaybackAction.PAUSE,playbackAction(Player.STATE_BUFFERING,true,false))
         assertEquals(PlaybackAction.PLAY,playbackAction(Player.STATE_BUFFERING,false,true))
