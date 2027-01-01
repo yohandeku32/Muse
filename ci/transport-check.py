@@ -176,3 +176,19 @@ if shell("getprop ro.kernel.qemu").strip()=="1":
     else: raise AssertionError("Deleted fixture still listed")
     assert shell(f"test ! -f /sdcard/Music/fixture1.mp3 && test -f /sdcard/Music/{first_file} && echo ok").strip()=="ok"
     print("Artist cache toggle, system cancellation and single-file deletion passed")
+
+tap("Settings")
+tap("Light")
+snapshot("settings-light")
+tap("Close settings")
+snapshot("songs-light")
+shell("am force-stop "+package)
+shell("am start -W -n "+package+"/.Main")
+wait_for("Settings")
+snapshot("home-light")
+tap("Settings")
+assert wait_for("Light").get("checked")=="true"
+tap("Dark")
+snapshot("settings-dark")
+tap("Close settings")
+snapshot("home-dark")
