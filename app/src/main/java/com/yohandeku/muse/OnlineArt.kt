@@ -109,7 +109,7 @@ private fun ArtworkLoop(stream:String, remote:Boolean, motionReady:MutableState<
                     val aspect=if(ratio>0 && view.width>0) ratio*view.height/view.width else 1f
                     val next=withContext(Dispatchers.Default) {
                         frame.getPixels(pixels,0,32,0,0,32,32)
-                        ambientZones(pixels,maxOf(1f,aspect),maxOf(1f,1f/aspect))
+                        artworkSample(pixels,maxOf(1f,aspect),maxOf(1f,1f/aspect))
                     }
                     if(!next.contentEquals(last)) { last=next; publish(next) }
                 }

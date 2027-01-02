@@ -1730,6 +1730,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
+        if(!closed && mode>0f && q<1f) {
+            LiveReflection(movingTone,Modifier.offset(y=surfaceHeight).fillMaxWidth()
+                .height((height-surfaceHeight).coerceAtLeast(1.dp))) {
+                val visible=(1f-kotlin.math.abs(pager.currentPage-index+pager.currentPageOffsetFraction)).coerceIn(0f,1f)
+                mode*(1f-q)*visible*((open.value-.8f)*5f).coerceIn(0f,1f)*(if(lightCover) .32f else .64f)
+            }
+        }
         if(!closed || warm) HorizontalPager(pager,Modifier.fillMaxWidth().height(surfaceHeight)
             .then(if(closed) Modifier else slide)
             .graphicsLayer {
@@ -1755,10 +1762,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     drawContent()
                     // Reveal the existing full-screen blurred cover behind the artwork.
                     val topAlpha=1f-.62f*q
-                    val edgeAlpha=(1f-mode*open.value)*(1f-q)
+                    val edgeAlpha=(1f-mode*open.value*(if(motionReady.value && i==index) .48f else 1f))*(1f-q)
                     drawRect(Brush.verticalGradient(
                         0f to Color.Black.copy(alpha=topAlpha),
-                        .63f to Color.Black.copy(alpha=topAlpha),
+                        (if(motionReady.value && i==index) .76f else .63f) to Color.Black.copy(alpha=topAlpha),
                         1f to Color.Black.copy(alpha=edgeAlpha),
                         endY=fadeHeight.toPx().coerceAtLeast(1f)
                     ),blendMode=BlendMode.DstIn)
