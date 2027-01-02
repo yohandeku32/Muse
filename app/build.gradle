@@ -1,7 +1,7 @@
 plugins {
- id 'com.android.application' version '8.7.3'
- id 'org.jetbrains.kotlin.android' version '2.0.21'
- id 'org.jetbrains.kotlin.plugin.compose' version '2.0.21'
+ id 'com.android.application' version '8.10.1'
+ id 'org.jetbrains.kotlin.android' version '2.2.10'
+ id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
 }
 android {
 
@@ -10,13 +10,13 @@ android {
   sourceCompatibility JavaVersion.VERSION_17
   targetCompatibility JavaVersion.VERSION_17
  }
- compileSdk 35
+ compileSdk 36
  defaultConfig {
   applicationId 'com.yohandeku.muse'
   minSdk 29
   targetSdk 35
-  versionCode 61
-  versionName '0.4.37'
+  versionCode 62
+  versionName '0.4.38'
  }
  buildTypes {
   release {
@@ -29,13 +29,15 @@ android {
  buildFeatures { compose true; buildConfig true }
 }
 dependencies {
+ implementation 'com.mocharealm.accompanist:lyrics-core:0.4.2'
+ implementation 'com.mocharealm.accompanist:lyrics-ui:1.0.15'
  implementation 'androidx.profileinstaller:profileinstaller:1.4.1'
  implementation 'com.google.zxing:core:3.5.3'
  testImplementation 'junit:junit:4.13.2'
  testImplementation 'org.json:json:20240303'
  implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
  implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
- implementation platform('androidx.compose:compose-bom:2025.01.00')
+ implementation platform('androidx.compose:compose-bom:2025.10.01')
  implementation 'androidx.compose.material3:material3'
  implementation 'androidx.compose.material:material-icons-extended'
  implementation 'androidx.activity:activity-compose:1.10.0'

@@ -1,5 +1,4 @@
-package com.yohandeku.muse
-// Adapted from yohandeku32/nusamusic @ 6d4565b.
+package com.yohandeku32.nusamusic.data
 
 import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
@@ -65,7 +64,7 @@ internal class EmbeddedLyricsReader(
 
     private fun add(text: String) {
         val clean = text.trim('\uFEFF', '\u0000', ' ', '\r', '\n')
-        if (clean.isNotBlank() && clean.toByteArray(Charsets.UTF_8).size <= MAX_LYRIC_BYTES &&
+        if (clean.isNotBlank() && clean.toByteArray(Charsets.UTF_8).size <= LyricsDecoder.MAX_BYTES &&
             candidates.size < 32 && clean !in candidates) candidates += clean
     }
 
@@ -258,7 +257,7 @@ internal class EmbeddedLyricsReader(
     // Only accept a well-formed length and printable UTF-8, never audio bytes.
     private fun quickTimeCopyrightText(start: Long, end: Long): String? {
         val length = end - start
-        if (length !in 5L..(MAX_LYRIC_BYTES + 4).toLong()) return null
+        if (length !in 5L..(LyricsDecoder.MAX_BYTES + 4).toLong()) return null
         val raw = bytes(start, length.toInt())
         if (raw.size < 5) return null
         val textLength = ((raw[0].toInt() and 255) shl 8) or (raw[1].toInt() and 255)
@@ -357,7 +356,7 @@ internal class EmbeddedLyricsReader(
                     }
                     if (key.uppercase(Locale.ROOT) in lyricKeys + setOf("COMPOSER", "LYRICIST")) {
                         children.filter { it.name == "data" }.forEach {
-                            if (it.end - it.start in 8..MAX_LYRIC_BYTES + 8L) {
+                            if (it.end - it.start in 8..LyricsDecoder.MAX_BYTES + 8L) {
                                 val data = bytes(it.start, (it.end - it.start).toInt())
                                 val type = data.be(0, 4).toInt() and 0xFFFFFF
                                 if (type in 0..2) {
@@ -395,7 +394,6 @@ internal class EmbeddedLyricsReader(
     }
 
     companion object {
-        private const val MAX_LYRIC_BYTES = 512 * 1024
         private const val MAX_TAG = 16 * 1024 * 1024
         private const val MAX_READ = 32 * 1024 * 1024
         private fun ByteArray.u(p: Int) = this[p].toInt() and 255
