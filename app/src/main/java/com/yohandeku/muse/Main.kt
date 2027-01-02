@@ -1493,7 +1493,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         DisposableEffect(localDecoder) { onDispose { localDecoder?.release() } }
         val motionReady=remember(id,video,online,full) { mutableStateOf(false) }
 
-        if(!opened) LibraryViewport(heading,Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).drawBehind {
+        if(!opened) LibraryViewport(heading,page==2 && albumKey==null,Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).drawBehind {
             if(page==0 && collection==0) drawRect(Brush.radialGradient(
                 listOf(accent.copy(alpha=.46f),Color.Transparent),Offset(48.dp.toPx(),42.dp.toPx()),260.dp.toPx()))
         }.padding(top=if(page==1 || (page==3 && artistKey!=null)) 0.dp else top)) {
@@ -1520,7 +1520,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             }
             }
-            Box(Modifier.fillMaxSize().scrollEdges({ edgeMotion.value },pageColor,if(page==1) top else 0.dp,bottom+72.dp)) {
+            val edges=Modifier.scrollEdges({ edgeMotion.value },pageColor,if(page==1) top else 0.dp,bottom+72.dp)
+            Box(Modifier.fillMaxSize().then(if(page==2 && albumKey==null) Modifier else edges)) {
             if(page==3) {
                 ArtistIndex(library,artistKey,artistScroll,listBottom,song,playing,revision,
                     liked={prefs.getBoolean(it.uri.toString(),false)},open={artistKey=it},back={artistKey=null},openAlbum={showAlbum(it)},
@@ -1529,7 +1530,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 if(albumKey==null) AlbumLibrary(albums,albumOrder,{
                     if(albumOrder!=it) { albumOrder=it;albumScroll.requestScrollToItem(0);albumListScroll.requestScrollToItem(0) }
                 },albumGrid,{albumGrid=it},
-                    albumScroll,albumListScroll,listBottom) { albumKey=it.key }
+                    albumScroll,albumListScroll,listBottom,edges) { albumKey=it.key }
                 else if(openAlbum!=null) key(openAlbum.key) {
                     AlbumDetail(openAlbum,listBottom,song,playing,
                         favorite={prefs.getBoolean(it.uri.toString(),false)},revision=revision,
@@ -1636,13 +1637,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
         }
         }
-        if(!opened && page==1) {
+        if(!opened && (page==1 || floatingTab)) {
             // Scroll beneath the system icons without a hard clipping edge.
             val base=pageColor
-            Box(Modifier.fillMaxWidth().height(top+24.dp).background(
+            Box(Modifier.fillMaxWidth().height(top+24.dp).graphicsLayer { alpha=if(page==1) 1f else heading.value }.background(
                 Brush.verticalGradient(0f to base, .36f to base.copy(alpha=.96f), 1f to base.copy(alpha=0f))
             ))
-            Box(Modifier.padding(top=top)) { Header(false) }
+            if(page==1) Box(Modifier.padding(top=top)) { Header(false) }
         }
         if(navVisible) MuseTabs(page,tabs,icons,fold,Modifier.align(Alignment.BottomCenter)
             .layout { m,c ->
@@ -2263,11 +2264,12 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
 }
 
 // Keep the header's full hit bounds even when content moves beneath it.
-@Composable private fun LibraryViewport(progress:androidx.compose.runtime.State<Float>,
+@Composable private fun LibraryViewport(progress:androidx.compose.runtime.State<Float>,albumLibrary:Boolean,
     modifier:Modifier,content:@Composable ()->Unit) {
     androidx.compose.ui.layout.Layout(content=content,modifier=modifier) { children,c ->
         val header=children[0].measure(c.copy(minHeight=0))
-        val inset=(header.height*(1f-progress.value)).roundToInt().coerceIn(0,c.maxHeight)
+        val reserved=if(albumLibrary) minOf(header.height,68.dp.roundToPx()) else 0
+        val inset=(header.height-(header.height-reserved)*progress.value).roundToInt().coerceIn(0,c.maxHeight)
         val body=children[1].measure(Constraints.fixed(c.maxWidth,c.maxHeight-inset))
         layout(c.maxWidth,c.maxHeight) {
             body.place(0,inset)
