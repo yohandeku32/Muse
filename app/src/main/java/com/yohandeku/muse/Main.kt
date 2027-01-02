@@ -314,7 +314,7 @@ private enum class SongOrder(val label:String) {
     }
 }
 
-data class Song(val uri: Uri, val title: String, val artist: String, val album: String, val duration:Long=0L, val albumId:Long=0L, val trackNumber:Int=0,val revisionKey:String="") {
+data class Song(val uri: Uri, val title: String, val artist: String, val album: String, val duration:Long=0L, val albumId:Long=0L, val trackNumber:Int=0,val revisionKey:String="",val genre:String="") {
     fun item() = MediaItem.Builder().setMediaId(uri.toString()).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
             .setAlbumTitle(album).build()).build()
@@ -365,12 +365,14 @@ fun Context.scan() = buildList {
     val base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     val fields=arrayOf("_id","title","artist","album","duration","album_id","track","date_modified","_size","relative_path","_display_name")
     val projection=if(Build.VERSION.SDK_INT>=30) fields+"generation_modified" else fields
-    val result=contentResolver.query(base,projection,
+    fun read(columns:Array<String>)=contentResolver.query(base,columns,
         "is_music != 0 AND duration >= 30000", null, "date_added DESC, _id DESC") ?: error("MediaStore unavailable")
+    val result=if(Build.VERSION.SDK_INT>=30) try { read(projection+"genre") } catch(_:IllegalArgumentException) { read(projection) } else read(projection)
     result.use {
+        val genreColumn=it.getColumnIndex("genre")
         while (it.moveToNext()) add(Song(ContentUris.withAppendedId(base,it.getLong(0)),
             it.getString(1) ?: "Untitled",it.getString(2) ?: "Unknown",it.getString(3) ?: "",it.getLong(4),it.getLong(5),it.getInt(6),
-            (7 until projection.size).joinToString("|") { col -> it.getString(col).orEmpty() }))
+            (7 until projection.size).joinToString("|") { col -> it.getString(col).orEmpty() },if(genreColumn>=0) it.getString(genreColumn).orEmpty() else ""))
     }
 }
 
@@ -935,6 +937,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     var pendingTap by remember(p) { mutableStateOf<Job?>(null) }
     var page by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
+    val searchState=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var searchDetail by remember { mutableIntStateOf(0) }
     var showLog by remember { mutableStateOf(false) }
     if(showLog) PlaybackLogDialog { showLog=false }
     var options by remember { mutableStateOf(false) }
@@ -1208,7 +1212,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
     }
 
-    BackHandler(options || up || expanded || query.isNotEmpty()) {
+    BackHandler(options || up || expanded || (page==4 && query.isNotEmpty())) {
         when { options->options=false;up->up=false;expanded->expanded=false;else->query="" }
     }
     val playIcon = if(showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
@@ -1302,7 +1306,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     val lists=remember { context.getSharedPreferences("songPlaylists",0) }
     var artistKey by remember { mutableStateOf<String?>(null) }
     val artistScroll=rememberLazyListState()
-    BackHandler(page==3 && artistKey!=null && !expanded && !options) { artistKey=null }
+
     var albumKey by remember { mutableStateOf<String?>(null) }
     var albumOrder by remember { mutableStateOf(AlbumOrder.AZ) }
     var albumGrid by remember { mutableStateOf(true) }
@@ -1317,7 +1321,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         query=""
         page=2
     }
-    BackHandler(page==2 && albumKey!=null && !expanded && !options) { albumKey=null }
+    fun exitDetail(tab:Int) {
+        if(tab==2) albumKey=null else artistKey=null
+        if(searchDetail==tab) { searchDetail=0; page=4 }
+    }
+    BackHandler(((page==2 && albumKey!=null) || (page==3 && artistKey!=null)) && !expanded && !options) { exitDetail(page) }
     var selected by remember { mutableStateOf<Song?>(null) }
     var showLists by remember { mutableStateOf(false) }
     var filter by remember(page) { mutableStateOf<SongFilter?>(null) }
@@ -1328,11 +1336,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     var songOrder by remember {
         mutableStateOf(SongOrder.entries.firstOrNull { it.name==prefs.getString("songOrder","AZ") } ?: SongOrder.AZ)
     }
-    val results by produceState<List<Song>>(library,page,query,library,revision,collection,recent,filter,songOrder,homeFilter) {
+    val results by produceState<List<Song>>(library,page,library,revision,collection,recent,filter,songOrder,homeFilter) {
         val order=songOrder
         val currentFilter=filter
         val tab=page
-        val search=query
         val selection=homeFilter
         val section=collection
         value=withContext(Dispatchers.Default) {
@@ -1363,7 +1370,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 1 -> if(currentFilter==null) order.applyTo(library) else filterTracks(library,currentFilter,lists)
                 2 -> emptyList()
                 3 -> emptyList()
-                else -> library.filter { (it.title+" "+it.artist+" "+it.album).contains(search,true) }
+                else -> emptyList()
             }
         }
     }
@@ -1406,7 +1413,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             expanded=true
         }
         val threshold=with(LocalDensity.current){ 14.dp.toPx() }
-        val compact=remember(page,collection,filter,albumKey,artistKey,songOrder,query,homeFilter,albumGrid,threshold) { mutableStateOf(false) }
+        val compact=remember(page,collection,filter,albumKey,artistKey,songOrder,homeFilter,albumGrid,threshold) { mutableStateOf(false) }
         val observer=remember(compact) {
             object:NestedScrollConnection {
                 var distance=0f
@@ -1427,7 +1434,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val scrolled by remember(songsState) { derivedStateOf {
             songsState.firstVisibleItemIndex>0 || songsState.firstVisibleItemScrollOffset>threshold*4
         } }
-        val floatingTab=page!=1 && !(page==2 && albumKey!=null) && !(page==3 && artistKey!=null)
+        val floatingTab=page!=1 && page!=4 && !(page==2 && albumKey!=null) && !(page==3 && artistKey!=null)
         val heading=animateFloatAsState(if((page==1 && scrolled) || (floatingTab && compact.value)) 1f else 0f,motion,label="Floating heading")
         val dockWidth=(width*.82f).coerceIn(minOf(width,300.dp),460.dp)
         // Five 48 dp targets, 12 dp inner padding and 68 dp for the artwork slot.
@@ -1476,7 +1483,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     Box(floatingButton) { Action(Icons.Rounded.Search,"Search") { query="";page=4 } }
                 } else if(page==2 && albumKey!=null) {
                     Box(Modifier.background(surfaceTone(Color(0xff262626)),CircleShape)) {
-                        Action(Icons.Rounded.ArrowBack,"Back") { albumKey=null }
+                        Action(Icons.Rounded.ArrowBack,"Back") { exitDetail(2) }
                     }
                     Spacer(Modifier.weight(1f))
                 } else Box(Modifier.weight(1f)) {
@@ -1533,7 +1540,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }.padding(top=if(page==1 || (page==3 && artistKey!=null)) 0.dp else top)) {
             val albumPage=page==2 && albumKey!=null
             Column {
-            if(page!=1) {
+            if(page!=1 && page!=4) {
             Header(albumPage)
             Column(Modifier.graphicsLayer { alpha=1f-heading.value }.layout { m,c ->
                 val child=m.measure(c)
@@ -1549,8 +1556,6 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     }
                 }
             }
-            if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
-                placeholder={Text("Songs, albums, artists")},singleLine=true,shape=CircleShape)
             }
             }
             }
@@ -1576,10 +1581,16 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }) {
                 if(page==2 || page==3) 0f else heading.value
             }
-            Box(Modifier.fillMaxSize().then(if(page==2 && albumKey==null) Modifier else edges)) {
-            if(page==3) {
+            Box(Modifier.fillMaxSize().then(if(page==4 || (page==2 && albumKey==null)) Modifier else edges)) {
+            if(page==4) searchState.SaveableStateProvider("search") {
+                SearchLibrary(library,prefs,revision,query,{query=it},listState,edges,listBottom,
+                    play={i,tracks->startTrack(i,tracks)},
+                    artist={artistKey=artistId(it.artist);searchDetail=3;page=3},
+                    album={albumKey=albumIdentity(it);searchDetail=2;page=2},
+                    options={selected=it})
+            } else if(page==3) {
                 ArtistIndex(library,artistKey,artistScroll,listBottom,song,playing,revision,
-                    liked={prefs.getBoolean(it.uri.toString(),false)},open={artistKey=it},back={artistKey=null},openAlbum={showAlbum(it)},
+                    liked={prefs.getBoolean(it.uri.toString(),false)},open={artistKey=it},back={exitDetail(3)},openAlbum={showAlbum(it)},
                     play={i,tracks->startTrack(i,tracks)},options={selected=it})
             } else if(page==2) {
                 if(albumKey==null) AlbumLibrary(albums,albumOrder,{
@@ -1711,6 +1722,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             .clip(CircleShape).background(surfaceTone(Color(0xff212122),Color(0xffe2e2e9))).padding(6.dp)) { i ->
             if(i==3) artistKey=null
             if(i==2) albumKey=null
+            searchDetail=0
+            searchState.removeState("search")
             page=i
             query=""
         }

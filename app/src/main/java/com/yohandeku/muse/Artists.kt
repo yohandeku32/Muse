@@ -304,3 +304,8 @@ private val artistRequests=Semaphore(2)
     if(photo!=null) Image(photo.asImageBitmap(),null,modifier,contentScale=ContentScale.Crop)
     else Art(song,modifier)
 }
+
+@Composable internal fun searchPortrait(song:Song):Bitmap? {
+    val artist=remember(song.artist) { Artist(artistId(song.artist),listOf(song)) }
+    return key(artist.id) { artistPhoto(artist) }
+}
