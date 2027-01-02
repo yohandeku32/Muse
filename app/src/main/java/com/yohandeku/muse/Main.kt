@@ -1557,7 +1557,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 if(page==1) songsState else rememberLazyListState()
             }
             val fadeDistance=with(LocalDensity.current) { 44.dp.toPx() }
-            val edges=Modifier.scrollEdges(pageColor,if(page==1) top else 0.dp,bottom+72.dp,depth={
+            val edges=Modifier.scrollEdges(pageColor,if(page==0 && collection==0) accent else null,height,if(page==1) top else 0.dp,bottom+72.dp,depth={
                 val state:androidx.compose.foundation.gestures.ScrollableState=when(page) {
                     2 -> if(albumGrid) albumScroll else albumListScroll
                     3 -> artistScroll
@@ -2267,13 +2267,13 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
     }
 }
 
-@Composable private fun Modifier.scrollEdges(tone:Color,topInset:Dp,dock:Dp,depth:()->Float,overlap:()->Float):Modifier {
+@Composable private fun Modifier.scrollEdges(tone:Color,homeAccent:Color?,viewportHeight:Dp,topInset:Dp,dock:Dp,depth:()->Float,overlap:()->Float):Modifier {
     val source=rememberGraphicsLayer()
     val upper=rememberGraphicsLayer()
     val lower=rememberGraphicsLayer()
     val effect=remember { BlurEffect(4f,4f,TileMode.Clamp) }
     val upperEffect=remember { BlurEffect(6f,6f,TileMode.Clamp) }
-    val blendPaint=remember { Paint() }
+    val fade=rememberGraphicsLayer()
     return drawWithContent {
         val w=size.width
         val h=size.height
@@ -2284,7 +2284,10 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
         val modern=android.os.Build.VERSION.SDK_INT>=31
         val amount=depth()
         val upperHeight=minOf(h*.48f,topInset.toPx()+52.dp.toPx()+32.dp.toPx()*overlap()).toInt().toFloat()
-        source.record { this@drawWithContent.drawContent() }
+        if(modern) {
+            source.record { this@drawWithContent.drawContent() }
+            drawLayer(source)
+        } else drawContent()
         // Only rasterize the two narrow strips at reduced resolution.
         fun band(layer:GraphicsLayer,top:Boolean) {
             val length=minOf(h*.48f,if(top) upperHeight else dock.toPx()+58.dp.toPx())
@@ -2308,24 +2311,25 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
             if(!top) drawRect(Brush.verticalGradient(listOf(tone.copy(alpha=if(modern) .32f else .82f),
                 tone.copy(alpha=0f)),y+a,y+b),Offset(0f,y),androidx.compose.ui.geometry.Size(w,length))
         }
-        // Fade the composited strip into the actual parent (including Home's radial gradient).
-        // Keep the untouched first row when the list is at its starting position.
+        // Reproduce the parent gradient in local coordinates. Only the narrow
+        // fade is masked, never the scrolling list or the header controls.
         if(amount>0f && upperHeight>=1f) {
-            clipRect(top=upperHeight) { drawLayer(source) }
-            clipRect(bottom=upperHeight) {
-                val canvas=drawContext.canvas
-                canvas.saveLayer(androidx.compose.ui.geometry.Rect(0f,0f,w,upperHeight),blendPaint)
-                try {
-                    drawLayer(source)
-                    band(upper,true)
-                    drawRect(Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha=1f-amount),
-                        .24f to Color.Black.copy(alpha=1f-.82f*amount),
-                        .72f to Color.Black.copy(alpha=1f-.12f*amount),
-                        1f to Color.Black,endY=upperHeight),blendMode=BlendMode.DstIn)
-                } finally { canvas.restore() }
+            band(upper,true)
+            val center=Offset(48.dp.toPx(),42.dp.toPx()-(viewportHeight.toPx()-h))
+            val radius=260.dp.toPx()
+            fade.compositingStrategy=androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+            fade.alpha=amount
+            fade.record(Density(density,fontScale),layoutDirection,IntSize(w.roundToInt(),upperHeight.toInt())) {
+                drawRect(tone)
+                if(homeAccent!=null) drawRect(Brush.radialGradient(
+                    listOf(homeAccent.copy(alpha=.46f),Color.Transparent),center,radius))
+                drawRect(Brush.verticalGradient(
+                    0f to Color.Black,.24f to Color.Black.copy(alpha=.82f),
+                    .72f to Color.Black.copy(alpha=.12f),1f to Color.Transparent,
+                    endY=upperHeight),blendMode=BlendMode.DstIn)
             }
-        } else drawLayer(source)
+            drawLayer(fade)
+        }
         band(lower,false)
     }
 }
