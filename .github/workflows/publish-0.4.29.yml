@@ -44,9 +44,11 @@ jobs:
           echo 'f556c5e12174679916cd06b88c5f5c9acf1dc90c1e841f90dfed19c6ebe7a319  Muse-v0.4.28.apk' | sha256sum -c -
           "$sdk/apksigner" verify --print-certs Muse-v0.4.28.apk | grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb'
           sudo chmod 666 /dev/kvm
-          sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg
-          ffmpeg -loglevel error -f lavfi -i anullsrc=r=44100:cl=stereo -t 90 -c:a alac -metadata title="First fixture" -metadata artist="Muse Test" -metadata album="Alpha Album" alac.m4a
+      - name: Prepare silent ALAC fixture
+        timeout-minutes: 3
+        run: |
+          python3 -m pip install imageio-ffmpeg
+          "$(python3 -c 'import imageio_ffmpeg as f;print(f.get_ffmpeg_exe())')" -loglevel error -f lavfi -i anullsrc=r=44100:cl=stereo -t 90 -c:a alac -metadata title="First fixture" -metadata artist="Muse Test" -metadata album="Alpha Album" alac.m4a
       - name: Test in-place upgrade on Android 14
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -71,6 +73,8 @@ jobs:
           set -euo pipefail
           apk=Muse-v0.4.29.apk
           sha256sum "$apk" > "$apk.sha256"
-          gh release create v0.4.29 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --title 'Muse v0.4.29 — Soft Artwork Reflection' --notes 'Animated artwork blends into a softer reflection with a gradual 24 dp transition and progressive blur. Original Muse v0.4.0 signing certificate. Android 10+.'
+          if ! gh release view v0.4.29 >/dev/null 2>&1; then
+            gh release create v0.4.29 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --title 'Muse v0.4.29 — Soft Artwork Reflection' --notes 'Animated artwork blends into a softer reflection with a gradual 24 dp transition and progressive blur. Original Muse v0.4.0 signing certificate. Android 10+.'
+          fi
           gh release download v0.4.29 -p "$apk" -D verify
           cmp "$apk" "verify/$apk"
