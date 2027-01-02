@@ -20,6 +20,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.gestures.*
@@ -33,7 +34,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1345,12 +1349,23 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             expanded=true
         }
         val threshold=with(LocalDensity.current){ 14.dp.toPx() }
-        val compact=remember(page,collection,filter,albumKey,artistKey,songOrder,query,threshold) { mutableStateOf(false) }
+        val compact=remember(page,collection,filter,albumKey,artistKey,songOrder,query,homeFilter,albumGrid,threshold) { mutableStateOf(false) }
+        val scrollTicks=remember(compact) { kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED) }
+        val edgeMotion=remember(compact) { androidx.compose.animation.core.Animatable(0f) }
+        LaunchedEffect(scrollTicks) {
+            while(true) {
+                scrollTicks.receive()
+                edgeMotion.animateTo(1f,tween(90))
+                while(withTimeoutOrNull(130L) { scrollTicks.receive() }!=null) { /* fling */ }
+                edgeMotion.animateTo(0f,tween(180))
+            }
+        }
         val observer=remember(compact) {
             object:NestedScrollConnection {
                 var distance=0f
                 override fun onPostScroll(consumed:Offset,available:Offset,source:NestedScrollSource):Offset {
                     val dy=consumed.y
+                    if(dy!=0f) scrollTicks.trySend(Unit)
                     if(distance*dy<0f) distance=0f
                     distance=(distance+dy).coerceIn(-threshold,threshold)
                     if(distance<=-threshold) compact.value=true
@@ -1366,15 +1381,16 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val scrolled by remember(songsState) { derivedStateOf {
             songsState.firstVisibleItemIndex>0 || songsState.firstVisibleItemScrollOffset>threshold*4
         } }
-        val heading=animateFloatAsState(if(scrolled) 1f else 0f,motion,label="Songs heading")
+        val floatingTab=page!=1 && albumKey==null && artistKey==null
+        val heading=animateFloatAsState(if(if(page==1) scrolled else floatingTab && compact.value) 1f else 0f,motion,label="Songs heading")
         val dockWidth=(width*.82f).coerceIn(minOf(width,300.dp),460.dp)
         val compactWidth=minOf(width-24.dp,480.dp)
         val coverX=(width+compactWidth)/2-54.dp
         @Composable fun Header(albumPage:Boolean) {
             val controls=surfaceTone(Color(0xff262626))
-            if(page!=3 || artistKey==null) Row(Modifier.graphicsLayer { if(page==1) translationY=-10.dp.toPx()*heading.value }.padding(horizontal=16.dp,vertical=if(albumPage) 3.dp else 16.dp).drawBehind {
-                if(page==1 && heading.value>0f) {
-                    val w=(if(filter==null) 144.dp else 96.dp).toPx()
+            if(page!=3 || artistKey==null) Row(Modifier.graphicsLayer { translationY=-10.dp.toPx()*heading.value }.padding(horizontal=16.dp,vertical=if(albumPage) 3.dp else 16.dp).drawBehind {
+                if(heading.value>0f) {
+                    val w=(if(page==0 && collection==0) 96.dp else if(page!=1) 48.dp else if(filter==null) 144.dp else 96.dp).toPx()
                     drawRoundRect(controls,Offset(if(layoutDirection==LayoutDirection.Ltr) size.width-w else 0f,0f),
                         androidx.compose.ui.geometry.Size(w,size.height),
                         androidx.compose.ui.geometry.CornerRadius(size.height/2),alpha=heading.value)
@@ -1400,10 +1416,15 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     }
                     Action(Icons.Rounded.QueueMusic,"Playlists") { showLists=true }
                 } else if(page==0) {
-                    if(collection==0) Box(Modifier.weight(1f)) { HomeProfile(prefs) }
+                    if(collection==0) Box(Modifier.weight(1f)) {
+                        Box(Modifier.floatingChip(controls,heading)) { HomeProfile(prefs) }
+                    }
                     else {
+                        Row(Modifier.floatingChip(controls,heading),verticalAlignment=Alignment.CenterVertically) {
                         Action(Icons.Rounded.ArrowBack,"Back") { collection=0 }
-                        Text(if(collection==1) "Recently Added" else "Recommendations",Modifier.weight(1f),fontWeight=FontWeight.Bold)
+                        Text(if(collection==1) "Recently Added" else "Recommendations",Modifier.padding(end=12.dp),fontWeight=FontWeight.Bold,maxLines=1)
+                        }
+                        Spacer(Modifier.weight(1f))
                     }
                     Action(Icons.Rounded.Search,"Search") { query="";page=4 }
                 } else if(page==2 && albumKey!=null) {
@@ -1411,9 +1432,14 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         Action(Icons.Rounded.ArrowBack,"Back") { albumKey=null }
                     }
                     Spacer(Modifier.weight(1f))
-                } else Column(Modifier.weight(1f)) {
+                } else Box(Modifier.weight(1f)) {
+                    Column(Modifier.graphicsLayer { alpha=1f-heading.value }) {
                     Text("MUSE",color=secondaryText,fontWeight=FontWeight.Bold,letterSpacing=2.sp,fontSize=12.sp)
                     Text(tabs[page],fontSize=34.sp,lineHeight=40.sp,fontWeight=FontWeight.Bold)
+                    }
+                    Text(tabs[page],Modifier.align(Alignment.CenterStart)
+                        .clearAndSetSemantics { }.graphicsLayer { alpha=heading.value }.background(controls,CircleShape)
+                        .padding(horizontal=16.dp,vertical=12.dp),fontSize=15.sp,fontWeight=FontWeight.Bold)
                 }
                 if(scanning) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
                 var menu by remember { mutableStateOf(false) }
@@ -1458,7 +1484,16 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 listOf(accent.copy(alpha=.46f),Color.Transparent),Offset(48.dp.toPx(),42.dp.toPx()),260.dp.toPx()))
         }.padding(top=if(page==1 || (page==3 && artistKey!=null)) 0.dp else top)) {
             val albumPage=page==2 && albumKey!=null
-            if(page!=1) Header(albumPage)
+            if(page!=1) Column(Modifier.zIndex(1f).layout { m,c ->
+                val child=m.measure(c)
+                val visible=if(floatingTab) (child.height*(1f-heading.value)).roundToInt() else child.height
+                layout(child.width,visible) { child.place(0,0) }
+            }) {
+            Header(albumPage)
+            Column(Modifier.graphicsLayer { alpha=1f-heading.value }.layout { m,c ->
+                val child=m.measure(c)
+                layout(child.width,child.height) { if(heading.value<.98f) child.place(0,0) }
+            }) {
             if(page==0 && collection==0) {
                 LazyRow(contentPadding=PaddingValues(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(listOf("All","Favorites","Recent","Most Played")) { n,label ->
@@ -1471,6 +1506,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Songs, albums, artists")},singleLine=true,shape=CircleShape)
+            }
+            }
+            Box(Modifier.fillMaxSize().scrollEdges({ edgeMotion.value },pageColor,if(page==1) top else 0.dp,bottom+72.dp)) {
             if(page==3) {
                 ArtistIndex(library,artistKey,artistScroll,listBottom,song,playing,revision,
                     liked={prefs.getBoolean(it.uri.toString(),false)},open={artistKey=it},back={artistKey=null},openAlbum={showAlbum(it)},
@@ -1584,6 +1622,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     }
                 }
             }
+        }
         }
         if(!opened && page==1) {
             // Scroll beneath the system icons without a hard clipping edge.
@@ -2139,5 +2178,61 @@ private fun MuseTabs(page:Int,tabs:List<String>,icons:List<ImageVector>,fold:and
                 }
             }
         }
+    }
+}
+
+private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.State<Float>)=drawBehind {
+    val t=progress.value
+    if(t>0f) {
+        val pad=10.dp.toPx()*t
+        drawRoundRect(color,Offset(0f,-2.dp.toPx()),
+            androidx.compose.ui.geometry.Size(size.width+pad,size.height+4.dp.toPx()),
+            androidx.compose.ui.geometry.CornerRadius(size.height),alpha=t)
+    }
+}
+
+@Composable private fun Modifier.scrollEdges(amount:()->Float,tone:Color,topInset:Dp,dock:Dp):Modifier {
+    val source=rememberGraphicsLayer()
+    val upper=rememberGraphicsLayer()
+    val lower=rememberGraphicsLayer()
+    val effect=remember { BlurEffect(4f,4f,TileMode.Clamp) }
+    return drawWithContent {
+        val opacity=amount()
+        val w=size.width
+        val h=size.height
+        if(opacity<=0f || w<2f || h<4f) {
+            drawContent()
+            return@drawWithContent
+        }
+        val modern=android.os.Build.VERSION.SDK_INT>=31
+        if(modern) {
+            source.record { this@drawWithContent.drawContent() }
+            drawLayer(source)
+        } else drawContent()
+        // Only rasterize the two narrow strips at reduced resolution.
+        fun band(layer:GraphicsLayer,top:Boolean) {
+            val length=minOf(h*.48f,if(top) topInset.toPx()+52.dp.toPx() else dock.toPx()+58.dp.toPx())
+            val y=if(top) 0f else h-length
+            val a=if(top) 0f else length
+            val b=length-a
+            if(modern) {
+                val pixels=IntSize((w/3).roundToInt().coerceAtLeast(1),(length/3).roundToInt().coerceAtLeast(1))
+                val sx=pixels.width/w
+                val sy=pixels.height/length
+                layer.renderEffect=effect
+                layer.alpha=opacity
+                layer.compositingStrategy=androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                layer.record(Density(density,fontScale),layoutDirection,pixels) {
+                    scale(sx,sy,Offset.Zero) { translate(top=-y) { drawLayer(source) } }
+                    drawRect(Brush.verticalGradient(listOf(Color.Black,Color.Transparent),a*sy,b*sy),
+                        blendMode=BlendMode.DstIn)
+                }
+                translate(top=y) { scale(1f/sx,1f/sy,Offset.Zero) { drawLayer(layer) } }
+            }
+            drawRect(Brush.verticalGradient(listOf(tone.copy(alpha=opacity*(if(modern) .32f else .82f)),
+                tone.copy(alpha=0f)),y+a,y+b),Offset(0f,y),androidx.compose.ui.geometry.Size(w,length))
+        }
+        band(upper,true)
+        band(lower,false)
     }
 }
