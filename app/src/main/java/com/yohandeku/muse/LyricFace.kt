@@ -31,7 +31,9 @@ internal fun LyricFace(song: Song, player: Player, modifier: Modifier) {
         }
     }
     val fontSize = 32f
-    Box(modifier.background(Color.Black.copy(alpha=.47f)),contentAlignment=Alignment.Center) {
+    // Both lyric layouts already inset text by 16 dp. Keep the backdrop edge to edge.
+    Box(modifier.background(Color.Black.copy(alpha=.47f)).padding(horizontal=8.dp),
+        contentAlignment=Alignment.Center) {
         val entry = data
         val synced = entry?.synced
         when {
