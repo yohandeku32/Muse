@@ -1528,7 +1528,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
 
         if(!opened) LibraryViewport(heading,(page==2 && albumKey==null) || (page==3 && artistKey==null),Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).drawBehind {
             if(page==0 && collection==0) drawRect(Brush.radialGradient(
-                listOf(accent.copy(alpha=.46f),Color.Transparent),Offset(48.dp.toPx(),42.dp.toPx()),260.dp.toPx()))
+                listOf(accent.copy(alpha=.46f*(1f-heading.value)),Color.Transparent),Offset(48.dp.toPx(),42.dp.toPx()),260.dp.toPx()))
         }.padding(top=if(page==1 || (page==3 && artistKey!=null)) 0.dp else top)) {
             val albumPage=page==2 && albumKey!=null
             Column {
@@ -1557,7 +1557,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 if(page==1) songsState else rememberLazyListState()
             }
             val fadeDistance=with(LocalDensity.current) { 44.dp.toPx() }
-            val edges=Modifier.scrollEdges(pageColor,if(page==0 && collection==0) accent else null,height,if(page==1) top else 0.dp,bottom+72.dp,depth={
+            val edges=Modifier.scrollEdges(pageColor,if(page==1) top else 0.dp,bottom+72.dp,depth={
                 val state:androidx.compose.foundation.gestures.ScrollableState=when(page) {
                     2 -> if(albumGrid) albumScroll else albumListScroll
                     3 -> artistScroll
@@ -2267,12 +2267,11 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
     }
 }
 
-@Composable private fun Modifier.scrollEdges(tone:Color,homeAccent:Color?,viewportHeight:Dp,topInset:Dp,dock:Dp,depth:()->Float,overlap:()->Float):Modifier {
+@Composable private fun Modifier.scrollEdges(tone:Color,topInset:Dp,dock:Dp,depth:()->Float,overlap:()->Float):Modifier {
     val source=rememberGraphicsLayer()
     val upper=rememberGraphicsLayer()
     val lower=rememberGraphicsLayer()
     val effect=remember { BlurEffect(4f,4f,TileMode.Clamp) }
-    val fade=rememberGraphicsLayer()
     return drawWithContent {
         val w=size.width
         val h=size.height
@@ -2309,24 +2308,12 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
             if(!top) drawRect(Brush.verticalGradient(listOf(tone.copy(alpha=if(modern) .32f else .82f),
                 tone.copy(alpha=0f)),y+a,y+b),Offset(0f,y),androidx.compose.ui.geometry.Size(w,length))
         }
-        // Reproduce the parent gradient in local coordinates. Only the narrow
-        // fade is masked, never the scrolling list or the header controls.
         band(upper,true)
         if(amount>0f && upperHeight>=1f) {
-            val center=Offset(48.dp.toPx(),42.dp.toPx()-(viewportHeight.toPx()-h))
-            val radius=260.dp.toPx()
-            fade.compositingStrategy=androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-            fade.alpha=amount
-            fade.record(Density(density,fontScale),layoutDirection,IntSize(w.roundToInt(),upperHeight.toInt())) {
-                drawRect(tone)
-                if(homeAccent!=null) drawRect(Brush.radialGradient(
-                    listOf(homeAccent.copy(alpha=.46f),Color.Transparent),center,radius))
-                drawRect(Brush.verticalGradient(
-                    0f to Color.Black,.24f to Color.Black.copy(alpha=.82f),
-                    .72f to Color.Black.copy(alpha=.12f),1f to Color.Transparent,
-                    endY=upperHeight),blendMode=BlendMode.DstIn)
-            }
-            drawLayer(fade)
+            drawRect(Brush.verticalGradient(
+                0f to tone.copy(alpha=amount),.24f to tone.copy(alpha=.82f*amount),
+                .72f to tone.copy(alpha=.12f*amount),1f to tone.copy(alpha=0f),
+                endY=upperHeight),size=androidx.compose.ui.geometry.Size(w,upperHeight))
         }
         band(lower,false)
     }
