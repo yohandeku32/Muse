@@ -13,6 +13,15 @@ assert pid
 def center(label):
     l,t,r,b=map(int,re.findall(r"\d+",wait_for(label).get("bounds")))
     return (l+r)//2,(t+b)//2
+if Path("alac.m4a").exists() and "Lyric fixture".encode() in Path("alac.m4a").read_bytes():
+    shell("input tap 350 280")
+    time.sleep(1)
+    snapshot("lyrics")
+    assert "Lyric fixture" in " ".join(labels(dump()))
+    shell("input tap 350 280")
+    time.sleep(1)
+    assert "Lyric fixture" not in " ".join(labels(dump()))
+    assert shell("pidof "+package).strip()==pid
 play=center("Play / Pause")
 prev=center("Previous")
 nxt=center("Next")
