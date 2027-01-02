@@ -625,6 +625,22 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
 }
 
 private const val PaletteDuration=720
+private data class PlayerColors(val accent:Color,val ink:Color,val shade:Color,val shadow:Float,
+    val highlight:Color,val playFill:Color,val playInk:Color,val sideFill:Color,val sideInk:Color) {
+    fun blend(to:PlayerColors,t:Float)=PlayerColors(lerp(accent,to.accent,t),lerp(ink,to.ink,t),
+        lerp(shade,to.shade,t),shadow+(to.shadow-shadow)*t,lerp(highlight,to.highlight,t),
+        lerp(playFill,to.playFill,t),lerp(playInk,to.playInk,t),lerp(sideFill,to.sideFill,t),lerp(sideInk,to.sideInk,t))
+}
+private fun playerColors(tone:CoverTone?):PlayerColors {
+    val accent=tone?.accent ?: Color(0xff666666)
+    val light=tone?.light==true
+    val tint=lerp(accent,Color.White,.74f)
+    val ink=if(light) Color(0xff101215) else Color.White
+    return PlayerColors(accent,ink,tone?.solid ?: if(light) accent else Color.Black,if(light) 0f else .46f,
+        if(light) lerp(accent,Color.Black,if(accent.luminance()>.42f) .64f else .25f) else tint,
+        if(light) Color.Black else tint,if(light) Color.White else lerp(accent,Color.Black,.76f),
+        Color.White.copy(if(light) .72f else .15f),if(light) ink else tint)
+}
 private data class Backdrop(val tone:CoverTone?,val live:State<IntArray?>)
 
 @Composable private fun Glow(sourceTone:CoverTone?,live:State<IntArray?>?,opacity:()->Float) {
@@ -1208,23 +1224,40 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         value=Backdrop(next,movingTone)
     }
     val staticTone=backdrop.tone
-    // Resolve endpoints once. Never retarget a tween with another tween's intermediate frames.
-    val targetAccent=staticTone?.accent ?: Color(0xff666666)
-    val targetTint=lerp(targetAccent,Color.White,.74f)
-    val targetDark=lerp(targetAccent,Color.Black,.76f)
-    val accent by animateColorAsState(targetAccent,tween(PaletteDuration))
-    val lightCover=staticTone?.light ?: false
-    val ink by animateColorAsState(if(lightCover) Color(0xff101215) else Color.White,tween(PaletteDuration),label="Player ink")
-    val shade by animateColorAsState(staticTone?.solid ?: if(lightCover) staticTone?.accent ?: Color.White else Color.Black,
-        tween(PaletteDuration),label="Artwork shade")
-    val topShade by animateFloatAsState(if(lightCover) 0f else .46f,tween(PaletteDuration),label="Top shade")
+    val target=remember(staticTone) { playerColors(staticTone) }
+    var colors by remember { mutableStateOf(target) }
+    var currentFrame by remember { mutableStateOf(backdrop) }
+    var outgoing by remember { mutableStateOf<Backdrop?>(null) }
+    var mix by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(backdrop) {
+        val start=colors
+        val scale=coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor ?: 1f
+        val previous=if(mix<.5f) outgoing ?: currentFrame else currentFrame
+        currentFrame=backdrop
+        if(scale<=0f || !expanded || previous.tone==staticTone && start==target) {
+            colors=target
+            outgoing=null
+            mix=1f
+            return@LaunchedEffect
+        }
+        outgoing=previous
+        mix=0f
+        var elapsed=0f
+        var last=withFrameNanos { it }
+        // Decoder startup can consume a large part of a wall-clock tween.
+        // Advance both layers and controls on the same bounded frame clock.
+        while(elapsed<PaletteDuration) {
+            val now=withFrameNanos { it }
+            elapsed+=((now-last)/1_000_000f/scale).coerceIn(0f,48f)
+            last=now
+            mix=FastOutSlowInEasing.transform((elapsed/PaletteDuration).coerceAtMost(1f))
+            colors=start.blend(target,mix)
+        }
+        colors=target
+        outgoing=null
+    }
+    val (accent,ink,shade,topShade,highlight,playFill,playInk,sideFill,sideInk)=colors
     val tint=lerp(accent,Color.White,.74f)
-    val highlight by animateColorAsState(if(lightCover) lerp(targetAccent,Color.Black,
-        if(targetAccent.luminance()>.42f) .64f else .25f) else targetTint,tween(PaletteDuration),label="Seek color")
-    val playFill by animateColorAsState(if(lightCover) Color.Black else targetTint,tween(PaletteDuration),label="Play fill")
-    val playInk by animateColorAsState(if(lightCover) Color.White else targetDark,tween(PaletteDuration),label="Play glyph")
-    val sideFill by animateColorAsState(Color.White.copy(if(lightCover) .72f else .15f),tween(PaletteDuration),label="Skip fill")
-    val sideInk by animateColorAsState(if(lightCover) Color(0xff101215) else targetTint,tween(PaletteDuration),label="Skip glyph")
     val dark=lerp(accent,Color.Black,.76f)
     var homeFilter by remember(page) { mutableIntStateOf(0) }
     var counted by remember { mutableStateOf(prefs.getString("lastCounted","").orEmpty()) }
@@ -1703,12 +1736,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 (pager.currentPage-low+pager.currentPageOffsetFraction).coerceIn(0f,1f)
             }
             } else {
-                // Keep the outgoing layer opaque underneath the incoming one.
-                AnimatedContent(targetState=backdrop,contentKey={ it.tone },transitionSpec={
-                    (fadeIn(tween(PaletteDuration)) togetherWith ExitTransition.KeepUntilTransitionsFinished).using(null)
-                },label="Artwork background") { frame ->
-                    Glow(frame.tone,frame.live) { 1f }
-                }
+                outgoing?.let { old -> Glow(old.tone,old.live) { 1f } }
+                Glow(currentFrame.tone,currentFrame.live) { mix }
             }
         }
         val trackProgress=produceState(0f,song,p,playing) {
@@ -1893,7 +1922,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             // Move the queue with the buttons so it cannot cover them mid-drag.
             val peek=bar-14.dp
-            val sheetTint=ink.copy(alpha=if(lightCover) .09f else .115f)
+            val sheetTint=ink.copy(alpha=.09f+.025f*(topShade/.46f))
             val queueTravel=with(LocalDensity.current) { (panelH-peek).toPx().coerceAtLeast(1f) }
             val dragQueue=Modifier.draggable(rememberDraggableState { delta ->
                 sheet.drag(delta,queueTravel)
