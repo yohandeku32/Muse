@@ -1430,7 +1430,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val floatingTab=page!=1 && !(page==2 && albumKey!=null) && !(page==3 && artistKey!=null)
         val heading=animateFloatAsState(if((page==1 && scrolled) || (floatingTab && compact.value)) 1f else 0f,motion,label="Floating heading")
         val dockWidth=(width*.82f).coerceIn(minOf(width,300.dp),460.dp)
-        val compactWidth=minOf(width-24.dp,480.dp)
+        // Five 48 dp targets, 12 dp inner padding and 68 dp for the artwork slot.
+        val compactWidth=(width*.845f).coerceIn(minOf(width,320.dp),400.dp)
         val coverX=(width+compactWidth)/2-54.dp
         @Composable fun Header(albumPage:Boolean) {
             val controls=surfaceTone(Color(0xff262626))
@@ -2224,8 +2225,12 @@ private fun MuseTabs(page:Int,tabs:List<String>,icons:List<ImageVector>,fold:and
         val unit=size.width/(tabs.size+extra)
         val index=position.value.coerceIn(0f,tabs.lastIndex.toFloat())
         val left=if(layoutDirection==LayoutDirection.Rtl) tabs.lastIndex-index else index
-        drawRoundRect(selection,androidx.compose.ui.geometry.Offset(left*unit,0f),
-            androidx.compose.ui.geometry.Size((1+extra)*unit,size.height),androidx.compose.ui.geometry.CornerRadius(size.height/2))
+        val cell=(1+extra)*unit
+        val diameter=minOf(unit,size.height)
+        val markerWidth=diameter+(cell-diameter)*extra
+        val markerHeight=diameter+(size.height-diameter)*extra
+        drawRoundRect(selection,Offset(left*unit+(cell-markerWidth)/2,(size.height-markerHeight)/2),
+            androidx.compose.ui.geometry.Size(markerWidth,markerHeight),androidx.compose.ui.geometry.CornerRadius(markerHeight/2))
     },verticalAlignment=Alignment.CenterVertically) {
         icons.forEachIndexed { i,icon ->
             val active=i==page
