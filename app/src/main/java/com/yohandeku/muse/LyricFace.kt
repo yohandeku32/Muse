@@ -21,7 +21,7 @@ import kotlinx.coroutines.*
 
 // Keep Muse's flip and playback session. Nusa owns the lyric clock, layout and painting.
 @Composable
-internal fun LyricFace(song: Song, player: Player, modifier: Modifier) {
+internal fun LyricFace(song: Song, player: Player, settings: LyricSettings, editing: Boolean, modifier: Modifier) {
     val context = LocalContext.current.applicationContext
     val data by produceState<SongLyrics?>(null,song.uri,song.revisionKey) {
         value = withContext(Dispatchers.IO) {
@@ -30,12 +30,17 @@ internal fun LyricFace(song: Song, player: Player, modifier: Modifier) {
             catch (_: Exception) { SongLyrics(StoredLyrics("", "embedded"), null) }
         }
     }
-    val fontSize = 32f
+    val fontSize = settings.size.toFloat()
+    val weight = FontWeight(settings.weight)
+    val gap = settings.gap.dp
     // Both lyric layouts already inset text by 16 dp. Keep the backdrop edge to edge.
     Box(modifier.background(Color.Black.copy(alpha=.47f)).padding(horizontal=8.dp),
         contentAlignment=Alignment.Center) {
         val entry = data
         val synced = entry?.synced
+        val credits = remember(entry) {
+            entry?.ttmlCredits?.withFallback(entry.stored.credits) ?: SongCredits()
+        }
         when {
             entry == null -> CircularProgressIndicator(Modifier.size(24.dp),color=Color.White,strokeWidth=2.dp)
             synced != null -> key(song.uri, synced) {
@@ -61,17 +66,27 @@ internal fun LyricFace(song: Song, player: Player, modifier: Modifier) {
                     { player.currentPosition }, { epoch }, playing, epoch)
                 SyncedLyricsView(synced,playback.position,true,rememberLazyListState(),playback.motion,
                     onSeek={ player.seekTo(it.start.toLong().coerceAtLeast(0L)) },
-                    fontSize=fontSize,modifier=Modifier.fillMaxSize(),
+                    fontSize=fontSize,credits=credits,weight=weight,paragraphGap=gap,modifier=Modifier.fillMaxSize(),
                     inferredEnds=entry.inferredEnds,duetRightLines=entry.duetRightLines,
                     pronunciations=entry.pronunciations)
             }
             entry.stored.plain -> {
                 val lines = remember(entry) { entry.stored.content.lines() }
-                LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=16.dp,vertical=20.dp)) {
+                LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(gap),contentPadding=PaddingValues(horizontal=16.dp,vertical=20.dp)) {
                     items(lines) { line ->
                         Text(line,color=Color.White.copy(alpha=.85f),fontSize=fontSize.sp,
-                            lineHeight=(fontSize*1.25f).sp,fontWeight=FontWeight.Bold)
+                            lineHeight=(fontSize*1.25f).sp,fontWeight=weight)
                     }
+                    if (credits.hasAuthorCredits) item {
+                        com.yohandeku32.nusamusic.ui.LyricsCredits(credits)
+                    }
+                }
+            }
+            editing -> Column(Modifier.fillMaxWidth().padding(horizontal=16.dp),
+                verticalArrangement=Arrangement.spacedBy(gap)) {
+                listOf("Lyrics preview", "No embedded lyrics").forEachIndexed { i,line ->
+                    Text(line,color=Color.White.copy(alpha=if(i==0) 1f else .5f),
+                        fontSize=fontSize.sp,lineHeight=(fontSize*1.25f).sp,fontWeight=weight)
                 }
             }
             else -> Text("No embedded lyrics",color=Color.White)

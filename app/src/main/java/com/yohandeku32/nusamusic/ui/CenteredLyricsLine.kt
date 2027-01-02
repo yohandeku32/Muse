@@ -137,16 +137,18 @@ internal fun CenteredKaraokeLine(
     }
 }
 
+internal val LocalParagraphGap = compositionLocalOf { 16.dp }
+
 @Composable
 private fun MotionRow(
     line: ISyncedLine, time: () -> Int, motion: LyricsMotionState,
     voices: LyricsVocalWindows, mini: Boolean, onSeek: () -> Unit, onMainHeight: (Int) -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val rowPaddingPx = with(LocalDensity.current) { 16.dp.roundToPx() }
+    val padding = if (mini) 8.dp else LocalParagraphGap.current / 2
     val enabled by remember(line, time, motion, mini) { derivedStateOf { !mini || voices.previewPresence(time(), motion.resetAt) > 0f } }
     Column(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onSeek)
-        .padding(horizontal = 16.dp, vertical = 8.dp).onSizeChanged { onMainHeight(it.height + rowPaddingPx) }.graphicsLayer {
+        .onSizeChanged { onMainHeight(it.height) }.padding(horizontal = 16.dp, vertical = padding).graphicsLayer {
             val now = time()
             val presence = lyricPresence(line.start, line.end, now, motion.resetAt)
             val vocal = if (mini) voices.previewPresence(now, motion.resetAt) else presence

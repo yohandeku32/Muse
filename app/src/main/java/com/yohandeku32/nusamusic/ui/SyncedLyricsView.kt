@@ -50,6 +50,8 @@ internal fun SyncedLyricsView(
     inferredEnds: Set<LyricsUnitKey> = emptySet(),
     duetRightLines: Set<Int> = emptySet(),
     pronunciations: Map<Int, LyricsPronunciation> = emptyMap(),
+    weight: FontWeight = FontWeight.ExtraBold,
+    paragraphGap: androidx.compose.ui.unit.Dp = 16.dp,
     topAligned: Boolean = false
 ) {
     val clock = remember { LyricsPlaybackClock(position, visible) }
@@ -100,8 +102,8 @@ internal fun SyncedLyricsView(
         }
     }
     val seekLine = remember(onSeek, interaction) { { line: ISyncedLine -> interaction.seek(); onSeek(line) } }
-    val normalStyle = remember(fontSize) { TextStyle(color = Color.White, fontSize = fontSize.sp, lineHeight = (fontSize * 1.25f).sp, fontWeight = FontWeight.ExtraBold) }
-    val backgroundStyle = remember(fontSize) { TextStyle(color = Color.White, fontSize = (fontSize * 0.625f).sp, lineHeight = (fontSize * 0.875f).sp, fontWeight = FontWeight.Bold) }
+    val normalStyle = remember(fontSize,weight) { TextStyle(color = Color.White, fontSize = fontSize.sp, lineHeight = (fontSize * 1.25f).sp, fontWeight = weight) }
+    val backgroundStyle = remember(fontSize,weight) { TextStyle(color = Color.White, fontSize = (fontSize * 0.625f).sp, lineHeight = (fontSize * 0.875f).sp, fontWeight = FontWeight((weight.weight-100).coerceAtLeast(400))) }
     BoxWithConstraints(modifier) {
         val density = androidx.compose.ui.platform.LocalDensity.current.density
         val gapHeight = with(androidx.compose.ui.platform.LocalDensity.current) { lyricsGapRowHeight.toPx() }
@@ -119,7 +121,7 @@ internal fun SyncedLyricsView(
                 }
             } else emptyArray()
         }
-        LaunchedEffect(display, visible, interaction.canFollow, fontSize, maxHeight, maxWidth, motionState.revision, topAligned) {
+        LaunchedEffect(display, visible, interaction.canFollow, fontSize, weight, paragraphGap, maxHeight, maxWidth, motionState.revision, topAligned) {
             val motion = LyricsFollowMotion()
             lineMotion.reset()
             val directionGuard = LyricsFollowDirectionGuard()
@@ -282,10 +284,11 @@ internal fun SyncedLyricsView(
             contentPadding = PaddingValues(
                 top = if (topAligned) 24.dp else maxHeight / 2,
                 bottom = if (topAligned) (maxHeight - 24.dp).coerceAtLeast(24.dp)
-                    else if (credits.hasAuthorCredits) 24.dp else maxHeight / 2
+                    else if (credits.hasAuthorCredits) maxHeight * .30f else maxHeight / 2
             )
         ) {
             itemsIndexed(display.rows, key = { _, row -> row.sourceIndex }, contentType = { _, _ -> "lyric-group" }) { index, row ->
+                CompositionLocalProvider(LocalParagraphGap provides paragraphGap) {
                 Column(Modifier.fillMaxWidth()) {
                     val gap = frame.gap?.takeIf { display.lineToRow[it.nextLine] == index }
                     if (gap != null) LyricsGapRow(gap, clock.read)
@@ -355,6 +358,7 @@ internal fun SyncedLyricsView(
                     }
                     }
                 }
+            }
             }
             if (credits.hasAuthorCredits) item(key = "credits", contentType = "credits") {
                 LyricsCredits(credits, Modifier.padding(horizontal = 16.dp))
