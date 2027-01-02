@@ -1381,8 +1381,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val scrolled by remember(songsState) { derivedStateOf {
             songsState.firstVisibleItemIndex>0 || songsState.firstVisibleItemScrollOffset>threshold*4
         } }
-        val floatingTab=page!=1 && albumKey==null && artistKey==null
-        val heading=animateFloatAsState(if(if(page==1) scrolled else floatingTab && compact.value) 1f else 0f,motion,label="Songs heading")
+        val floatingTab=page!=1 && !(page==2 && albumKey!=null) && !(page==3 && artistKey!=null)
+        val heading=animateFloatAsState(if((page==1 && scrolled) || (floatingTab && compact.value)) 1f else 0f,motion,label="Floating heading")
         val dockWidth=(width*.82f).coerceIn(minOf(width,300.dp),460.dp)
         val compactWidth=minOf(width-24.dp,480.dp)
         val coverX=(width+compactWidth)/2-54.dp
@@ -1479,16 +1479,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         DisposableEffect(localDecoder) { onDispose { localDecoder?.release() } }
         val motionReady=remember(id,video,online,full) { mutableStateOf(false) }
 
-        if(!opened) Column(Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).drawBehind {
+        if(!opened) LibraryViewport(heading,Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).drawBehind {
             if(page==0 && collection==0) drawRect(Brush.radialGradient(
                 listOf(accent.copy(alpha=.46f),Color.Transparent),Offset(48.dp.toPx(),42.dp.toPx()),260.dp.toPx()))
         }.padding(top=if(page==1 || (page==3 && artistKey!=null)) 0.dp else top)) {
             val albumPage=page==2 && albumKey!=null
-            if(page!=1) Column(Modifier.zIndex(1f).layout { m,c ->
-                val child=m.measure(c)
-                val visible=if(floatingTab) (child.height*(1f-heading.value)).roundToInt() else child.height
-                layout(child.width,visible) { child.place(0,0) }
-            }) {
+            Column {
+            if(page!=1) {
             Header(albumPage)
             Column(Modifier.graphicsLayer { alpha=1f-heading.value }.layout { m,c ->
                 val child=m.measure(c)
@@ -1506,6 +1503,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Songs, albums, artists")},singleLine=true,shape=CircleShape)
+            }
             }
             }
             Box(Modifier.fillMaxSize().scrollEdges({ edgeMotion.value },pageColor,if(page==1) top else 0.dp,bottom+72.dp)) {
@@ -2234,5 +2232,19 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
         }
         band(upper,true)
         band(lower,false)
+    }
+}
+
+// Keep the header's full hit bounds even when content moves beneath it.
+@Composable private fun LibraryViewport(progress:androidx.compose.runtime.State<Float>,
+    modifier:Modifier,content:@Composable ()->Unit) {
+    androidx.compose.ui.layout.Layout(content=content,modifier=modifier) { children,c ->
+        val header=children[0].measure(c.copy(minHeight=0))
+        val inset=(header.height*(1f-progress.value)).roundToInt().coerceIn(0,c.maxHeight)
+        val body=children[1].measure(Constraints.fixed(c.maxWidth,c.maxHeight-inset))
+        layout(c.maxWidth,c.maxHeight) {
+            body.place(0,inset)
+            header.place(0,0,zIndex=1f)
+        }
     }
 }
