@@ -624,6 +624,23 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
     }
 }
 
+private const val PaletteDuration=720
+private data class PlayerColors(val accent:Color,val ink:Color,val shade:Color,val shadow:Float,
+    val highlight:Color,val playFill:Color,val playInk:Color,val sideFill:Color,val sideInk:Color) {
+    fun blend(to:PlayerColors,t:Float)=PlayerColors(lerp(accent,to.accent,t),lerp(ink,to.ink,t),
+        lerp(shade,to.shade,t),shadow+(to.shadow-shadow)*t,lerp(highlight,to.highlight,t),
+        lerp(playFill,to.playFill,t),lerp(playInk,to.playInk,t),lerp(sideFill,to.sideFill,t),lerp(sideInk,to.sideInk,t))
+}
+private fun playerColors(tone:CoverTone?):PlayerColors {
+    val accent=tone?.accent ?: Color(0xff666666)
+    val light=tone?.light==true
+    val tint=lerp(accent,Color.White,.74f)
+    val ink=if(light) Color(0xff101215) else Color.White
+    return PlayerColors(accent,ink,tone?.solid ?: if(light) accent else Color.Black,if(light) 0f else .46f,
+        if(light) lerp(accent,Color.Black,if(accent.luminance()>.42f) .64f else .25f) else tint,
+        if(light) Color.Black else tint,if(light) Color.White else lerp(accent,Color.Black,.76f),
+        Color.White.copy(if(light) .72f else .15f),if(light) ink else tint)
+}
 private data class Backdrop(val tone:CoverTone?,val live:State<IntArray?>)
 
 @Composable private fun Glow(sourceTone:CoverTone?,live:State<IntArray?>?,opacity:()->Float) {
@@ -1207,14 +1224,40 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         value=Backdrop(next,movingTone)
     }
     val staticTone=backdrop.tone
-    val accent by animateColorAsState(staticTone?.accent ?: Color(0xff666666),tween(880))
-    val lightCover=staticTone?.light ?: false
-    val ink by animateColorAsState(if(lightCover) Color(0xff101215) else Color.White,tween(380),label="Player ink")
-    val shade by animateColorAsState(staticTone?.solid ?: if(lightCover) staticTone?.accent ?: Color.White else Color.Black,
-        tween(520),label="Artwork shade")
-    val topShade by animateFloatAsState(if(lightCover) 0f else .46f,tween(520),label="Top shade")
+    val paletteTarget=remember(staticTone) { playerColors(staticTone) }
+    var colors by remember { mutableStateOf(paletteTarget) }
+    var currentFrame by remember { mutableStateOf(backdrop) }
+    var outgoing by remember { mutableStateOf<Backdrop?>(null) }
+    var mix by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(backdrop) {
+        val start=colors
+        val scale=coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor ?: 1f
+        val previous=if(mix<.5f) outgoing ?: currentFrame else currentFrame
+        currentFrame=backdrop
+        if(scale<=0f || !expanded || previous.tone==staticTone && start==paletteTarget) {
+            colors=paletteTarget
+            outgoing=null
+            mix=1f
+            return@LaunchedEffect
+        }
+        outgoing=previous
+        mix=0f
+        var elapsed=0f
+        var last=withFrameNanos { it }
+        // Decoder startup can consume a large part of a wall-clock tween.
+        // Advance both layers and controls on the same bounded frame clock.
+        while(elapsed<PaletteDuration) {
+            val now=withFrameNanos { it }
+            elapsed+=((now-last)/1_000_000f/scale).coerceIn(0f,48f)
+            last=now
+            mix=FastOutSlowInEasing.transform((elapsed/PaletteDuration).coerceAtMost(1f))
+            colors=start.blend(paletteTarget,mix)
+        }
+        colors=paletteTarget
+        outgoing=null
+    }
+    val (accent,ink,shade,topShade,highlight,playFill,playInk,sideFill,sideInk)=colors
     val tint=lerp(accent,Color.White,.74f)
-    val highlight=if(lightCover) lerp(accent,Color.Black,if(accent.luminance()>.42f) .64f else .25f) else tint
     val dark=lerp(accent,Color.Black,.76f)
     var homeFilter by remember(page) { mutableIntStateOf(0) }
     var counted by remember { mutableStateOf(prefs.getString("lastCounted","").orEmpty()) }
@@ -1364,22 +1407,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
         val threshold=with(LocalDensity.current){ 14.dp.toPx() }
         val compact=remember(page,collection,filter,albumKey,artistKey,songOrder,query,homeFilter,albumGrid,threshold) { mutableStateOf(false) }
-        val scrollTicks=remember(compact) { kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED) }
-        val edgeMotion=remember(compact) { androidx.compose.animation.core.Animatable(0f) }
-        LaunchedEffect(scrollTicks) {
-            while(true) {
-                scrollTicks.receive()
-                edgeMotion.animateTo(1f,tween(90))
-                while(withTimeoutOrNull(130L) { scrollTicks.receive() }!=null) { /* fling */ }
-                edgeMotion.animateTo(0f,tween(180))
-            }
-        }
         val observer=remember(compact) {
             object:NestedScrollConnection {
                 var distance=0f
                 override fun onPostScroll(consumed:Offset,available:Offset,source:NestedScrollSource):Offset {
                     val dy=consumed.y
-                    if(dy!=0f) scrollTicks.trySend(Unit)
                     if(distance*dy<0f) distance=0f
                     distance=(distance+dy).coerceIn(-threshold,threshold)
                     if(distance<=-threshold) compact.value=true
@@ -1402,14 +1434,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val coverX=(width+compactWidth)/2-54.dp
         @Composable fun Header(albumPage:Boolean) {
             val controls=surfaceTone(Color(0xff262626))
-            if(page!=3 || artistKey==null) Row(Modifier.graphicsLayer { translationY=-10.dp.toPx()*heading.value }.padding(horizontal=16.dp,vertical=if(albumPage) 3.dp else 16.dp).drawBehind {
-                if(heading.value>0f) {
-                    val w=(if(page==0 && collection==0) 96.dp else if(page!=1) 48.dp else if(filter==null) 144.dp else 96.dp).toPx()
-                    drawRoundRect(controls,Offset(if(layoutDirection==LayoutDirection.Ltr) size.width-w else 0f,0f),
-                        androidx.compose.ui.geometry.Size(w,size.height),
-                        androidx.compose.ui.geometry.CornerRadius(size.height/2),alpha=heading.value)
+            if(page!=3 || artistKey==null) Row(Modifier.graphicsLayer { translationY=-10.dp.toPx()*heading.value }.padding(horizontal=16.dp,vertical=if(albumPage) 3.dp else 16.dp),verticalAlignment=Alignment.CenterVertically) {
+                val floatingButton=Modifier.size(48.dp).drawBehind {
+                    drawCircle(controls,radius=size.minDimension/2f,alpha=heading.value)
                 }
-            },verticalAlignment=Alignment.CenterVertically) {
                 if(page==1) {
                     val chip=surfaceTone(Color(0xff262626))
                     Row(Modifier.clip(CircleShape).background(chip),verticalAlignment=Alignment.CenterVertically) {
@@ -1422,6 +1450,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     }.padding(end=14.dp),maxLines=1,fontSize=15.sp)
                     }
                     Spacer(Modifier.weight(1f))
+                    Row(Modifier.drawBehind {
+                        drawRoundRect(controls,cornerRadius=androidx.compose.ui.geometry.CornerRadius(size.height/2f),alpha=heading.value)
+                    }) {
                     if(filter==null) SongSortButton(songOrder) { next ->
                         if(next!=songOrder) {
                             songOrder=next
@@ -1429,6 +1460,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         }
                     }
                     Action(Icons.Rounded.QueueMusic,"Playlists") { showLists=true }
+                    }
                 } else if(page==0) {
                     if(collection==0) Box(Modifier.weight(1f)) {
                         Box(Modifier.floatingChip(controls,heading)) { HomeProfile(prefs) }
@@ -1440,7 +1472,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         }
                         Spacer(Modifier.weight(1f))
                     }
-                    Action(Icons.Rounded.Search,"Search") { query="";page=4 }
+                    Box(floatingButton) { Action(Icons.Rounded.Search,"Search") { query="";page=4 } }
                 } else if(page==2 && albumKey!=null) {
                     Box(Modifier.background(surfaceTone(Color(0xff262626)),CircleShape)) {
                         Action(Icons.Rounded.ArrowBack,"Back") { albumKey=null }
@@ -1464,7 +1496,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                             type="text/plain";putExtra(Intent.EXTRA_TEXT,message.take(16000))
                         },"Share album"))
                     }
-                    Action(if(albumPage) Icons.Rounded.MoreHoriz else Icons.Rounded.Settings,if(albumPage) "Album options" else "Settings") { menu=true }
+                    if(albumPage) Action(Icons.Rounded.MoreHoriz,"Album options") { menu=true }
+                    else Box(floatingButton) { Action(Icons.Rounded.Settings,"Settings") { menu=true } }
                     if(menu) SettingsSheet(accent,artistProgress.value,prefetch,online,full,scanning,onLight,
                         dismiss={menu=false},
                         toggleCache={
@@ -1493,7 +1526,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         DisposableEffect(localDecoder) { onDispose { localDecoder?.release() } }
         val motionReady=remember(id,video,online,full) { mutableStateOf(false) }
 
-        if(!opened) LibraryViewport(heading,page==2 && albumKey==null,Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).drawBehind {
+        if(!opened) LibraryViewport(heading,(page==2 && albumKey==null) || (page==3 && artistKey==null),Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).drawBehind {
             if(page==0 && collection==0) drawRect(Brush.radialGradient(
                 listOf(accent.copy(alpha=.46f),Color.Transparent),Offset(48.dp.toPx(),42.dp.toPx()),260.dp.toPx()))
         }.padding(top=if(page==1 || (page==3 && artistKey!=null)) 0.dp else top)) {
@@ -1520,7 +1553,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             }
             }
-            val edges=Modifier.scrollEdges({ edgeMotion.value },pageColor,if(page==1) top else 0.dp,bottom+72.dp)
+            val edges=Modifier.scrollEdges(pageColor,if(page==1) top else 0.dp,bottom+72.dp) {
+                if(page==2 || page==3) 0f else heading.value
+            }
             Box(Modifier.fillMaxSize().then(if(page==2 && albumKey==null) Modifier else edges)) {
             if(page==3) {
                 ArtistIndex(library,artistKey,artistScroll,listBottom,song,playing,revision,
@@ -1701,12 +1736,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 (pager.currentPage-low+pager.currentPageOffsetFraction).coerceIn(0f,1f)
             }
             } else {
-                // Keep the outgoing layer opaque underneath the incoming one.
-                AnimatedContent(targetState=backdrop,contentKey={ it.tone },transitionSpec={
-                    (fadeIn(tween(520)) togetherWith ExitTransition.KeepUntilTransitionsFinished).using(null)
-                },label="Artwork background") { frame ->
-                    Glow(frame.tone,frame.live) { 1f }
-                }
+                outgoing?.let { old -> Glow(old.tone,old.live) { 1f } }
+                Glow(currentFrame.tone,currentFrame.live) { mix }
             }
         }
         val trackProgress=produceState(0f,song,p,playing) {
@@ -1876,22 +1907,22 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                             else -> CircleShape
                         }
                         val press = remember { MutableInteractionSource() }
-                        val keyColor by animateColorAsState(if(i==1) (if(lightCover) Color.Black else tint)
-                            else Color.White.copy(if(lightCover) .72f else .15f),tween(420),label="Transport background")
-                        val symbol by animateColorAsState(if(lightCover) { if(i==1) Color.White else Color(0xff101215) }
-                            else if(i==1) dark else tint,tween(420),label="Transport icon")
+                        val keyColor=if(i==1) playFill else sideFill
+                        val symbol=if(i==1) playInk else sideInk
                         Box(Modifier.weight(if(i==1) 2.3f else 1f).fillMaxHeight().playbackBounce(press).clip(shape)
                             .background(keyColor)
                             .clickable(interactionSource = press, indication = LocalIndication.current) { if(i==1) toggle() else move(i-1) },Alignment.Center) {
-                            Icon(icon,listOf("Previous","Play / Pause","Next")[i],
-                                Modifier.size(if(i==1) 33.dp-7.dp*t else 26.dp-5.dp*t),tint=symbol)
+                            val glyphSize=if(i==1) 33.dp-7.dp*t else 26.dp-5.dp*t
+                            // A fixed underlay preserves the play glyph when light and dark colors cross.
+                            if(i==1) Icon(icon,null,Modifier.size(glyphSize+3.dp),tint=Color.Black.copy(.42f))
+                            Icon(icon,listOf("Previous","Play / Pause","Next")[i],Modifier.size(glyphSize),tint=symbol)
                         }
                     }
                 }
             }
             // Move the queue with the buttons so it cannot cover them mid-drag.
             val peek=bar-14.dp
-            val sheetTint=ink.copy(alpha=if(lightCover) .09f else .115f)
+            val sheetTint=ink.copy(alpha=.09f+.025f*(topShade/.46f))
             val queueTravel=with(LocalDensity.current) { (panelH-peek).toPx().coerceAtLeast(1f) }
             val dragQueue=Modifier.draggable(rememberDraggableState { delta ->
                 sheet.drag(delta,queueTravel)
@@ -2217,16 +2248,15 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
     }
 }
 
-@Composable private fun Modifier.scrollEdges(amount:()->Float,tone:Color,topInset:Dp,dock:Dp):Modifier {
+@Composable private fun Modifier.scrollEdges(tone:Color,topInset:Dp,dock:Dp,overlap:()->Float):Modifier {
     val source=rememberGraphicsLayer()
     val upper=rememberGraphicsLayer()
     val lower=rememberGraphicsLayer()
     val effect=remember { BlurEffect(4f,4f,TileMode.Clamp) }
     return drawWithContent {
-        val opacity=amount()
         val w=size.width
         val h=size.height
-        if(opacity<=0f || w<2f || h<4f) {
+        if(w<2f || h<4f) {
             drawContent()
             return@drawWithContent
         }
@@ -2237,7 +2267,7 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
         } else drawContent()
         // Only rasterize the two narrow strips at reduced resolution.
         fun band(layer:GraphicsLayer,top:Boolean) {
-            val length=minOf(h*.48f,if(top) topInset.toPx()+52.dp.toPx() else dock.toPx()+58.dp.toPx())
+            val length=minOf(h*.48f,if(top) topInset.toPx()+20.dp.toPx()+56.dp.toPx()*overlap() else dock.toPx()+58.dp.toPx())
             val y=if(top) 0f else h-length
             val a=if(top) 0f else length
             val b=length-a
@@ -2246,7 +2276,6 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
                 val sx=pixels.width/w
                 val sy=pixels.height/length
                 layer.renderEffect=effect
-                layer.alpha=opacity
                 layer.compositingStrategy=androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
                 layer.record(Density(density,fontScale),layoutDirection,pixels) {
                     scale(sx,sy,Offset.Zero) { translate(top=-y) { drawLayer(source) } }
@@ -2255,7 +2284,7 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
                 }
                 translate(top=y) { scale(1f/sx,1f/sy,Offset.Zero) { drawLayer(layer) } }
             }
-            drawRect(Brush.verticalGradient(listOf(tone.copy(alpha=opacity*(if(modern) .32f else .82f)),
+            drawRect(Brush.verticalGradient(listOf(tone.copy(alpha=if(modern) .32f else .82f),
                 tone.copy(alpha=0f)),y+a,y+b),Offset(0f,y),androidx.compose.ui.geometry.Size(w,length))
         }
         band(upper,true)
@@ -2264,11 +2293,11 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
 }
 
 // Keep the header's full hit bounds even when content moves beneath it.
-@Composable private fun LibraryViewport(progress:androidx.compose.runtime.State<Float>,albumLibrary:Boolean,
+@Composable private fun LibraryViewport(progress:androidx.compose.runtime.State<Float>,reserveToolbar:Boolean,
     modifier:Modifier,content:@Composable ()->Unit) {
     androidx.compose.ui.layout.Layout(content=content,modifier=modifier) { children,c ->
         val header=children[0].measure(c.copy(minHeight=0))
-        val reserved=if(albumLibrary) minOf(header.height,68.dp.roundToPx()) else 0
+        val reserved=if(reserveToolbar) minOf(header.height,maxOf(68.dp.roundToPx(),header.height-20.dp.roundToPx())) else 0
         val inset=(header.height-(header.height-reserved)*progress.value).roundToInt().coerceIn(0,c.maxHeight)
         val body=children[1].measure(Constraints.fixed(c.maxWidth,c.maxHeight-inset))
         layout(c.maxWidth,c.maxHeight) {
