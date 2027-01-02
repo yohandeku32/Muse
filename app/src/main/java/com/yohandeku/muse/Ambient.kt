@@ -97,7 +97,7 @@ internal fun Modifier.mirrorSource(layer:GraphicsLayer)=drawWithContent {
     drawLayer(layer)
 }
 
-@Composable internal fun ArtworkMirror(source:GraphicsLayer,modifier:Modifier,
+@Composable internal fun ArtworkMirror(source:GraphicsLayer,coverHeight:androidx.compose.ui.unit.Dp,modifier:Modifier,
     light:Boolean,strength:()->Float) {
     val soft=rememberGraphicsLayer()
     val diffuse=rememberGraphicsLayer()
@@ -110,7 +110,7 @@ internal fun Modifier.mirrorSource(layer:GraphicsLayer)=drawWithContent {
         // The seam stays at display resolution. Only the two blurred
         // passes are downsampled. Clamp prevents a transparent halo.
         fun DrawScope.mirror() {
-            translate(top=source.size.height.toFloat()) {
+            translate(top=coverHeight.roundToPx().toFloat()) {
                 scale(1f,-1f,Offset.Zero) { drawLayer(source) }
             }
         }

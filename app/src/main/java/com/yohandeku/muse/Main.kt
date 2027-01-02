@@ -1699,7 +1699,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val artSize=square+(width-square)*mode
         // Measure artwork once at full size. The shared layer moves from the
         // miniature bounds to its destination without resizing TextureView.
-        val surfaceHeight=(width+(height-bar-234.dp-width-(if(full && allowMotion && (video!=null || online)) 36.dp else 0.dp))*mode).coerceAtLeast(48.dp)
+        val surfaceHeight=(width+(height-bar-234.dp-width)*mode).coerceAtLeast(48.dp)
         val displayWidth=artSize+(width-artSize)*q
         val targetY=(controlsY+top-square)/2*(1-mode)*(1-q)
         val fadeHeight=(displayWidth+(controlsY+16.dp-width)*mode*(1f-q))*(width/displayWidth)
@@ -1732,6 +1732,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
         val mirror=key(id,video,online,full) { rememberGraphicsLayer() }
         val reflecting=motionReady.value && allowMotion && full && !closed && mode>0f && q<1f
+        // Move the whole display list, never resize the decoder on first frame.
+        val lift by animateFloatAsState(if(reflecting) 36f else 0f,tween(180),label="Mirror seam")
+        val seamLift=lift.dp*mode*(1f-q)
         fun mirrorOpacity():Float {
             val visible=(1f-kotlin.math.abs(pager.currentPage-index+pager.currentPageOffsetFraction)).coerceIn(0f,1f)
             return mode*(1f-q)*visible*((open.value-.8f)*5f).coerceIn(0f,1f)
@@ -1748,7 +1751,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 scaleY=scaleX
                 translationX=(26.dp*(1-progress)+(width-w)/2*progress).toPx()
                 translationY=if(progress==0f) height.toPx() else
-                    ((miniY+8.dp)*(1-progress)+targetY*progress).toPx()
+                    ((miniY+8.dp)*(1-progress)+(targetY-seamLift)*progress).toPx()
                 alpha=if(progress==0f) 0f else 1f-miniBlend()
                 clip=true
                 val corner=(16.dp+3.dp*progress)*(1-q)*(1-mode*progress)
@@ -1787,8 +1790,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         }
 
         if(reflecting) {
-            val depth=mirrorDepth((height-surfaceHeight).value,surfaceHeight.value,290f).dp
-            ArtworkMirror(mirror,Modifier.offset(y=surfaceHeight).fillMaxWidth().height(depth),
+            val depth=mirrorDepth((height-surfaceHeight+seamLift).value,surfaceHeight.value,290f).dp
+            ArtworkMirror(mirror,surfaceHeight,Modifier.offset(y=surfaceHeight-seamLift).fillMaxWidth().height(depth),
                 lightCover) { mirrorOpacity() }
         }
         if(!closed) CompositionLocalProvider(LocalContentColor provides ink) {
