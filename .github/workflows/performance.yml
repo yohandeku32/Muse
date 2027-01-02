@@ -1,7 +1,7 @@
 name: Muse release validation
 on:
   push:
-    branches: [muse-040-performance, feature/flat-scroll, fix/dock-spacing, main]
+    branches: [muse-040-performance, feature/flat-scroll, fix/dock-spacing, feature/home-mix, main]
     paths: ['app/**', 'perf/**', '.github/workflows/performance.yml']
   workflow_dispatch:
 permissions:
