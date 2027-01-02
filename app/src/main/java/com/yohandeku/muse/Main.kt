@@ -811,8 +811,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             else Text(name.take(1).uppercase(),fontWeight=FontWeight.Bold)
         }
         Column(Modifier.padding(start=12.dp)) {
-            Text("Home",fontSize=30.sp,lineHeight=35.sp,fontWeight=FontWeight.Bold)
-            Text(if(name.isBlank()) "Hello!" else "Hello, $name",fontSize=14.sp,color=secondaryText,maxLines=1,overflow=TextOverflow.Ellipsis)
+            val hour=java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            val greeting=when(hour) { in 5..11 -> "Good morning"; in 12..17 -> "Good afternoon"; else -> "Good evening" }
+            Text(greeting+if(name.isBlank()) "" else ",",fontSize=19.sp,lineHeight=23.sp,fontWeight=FontWeight.Bold)
+            if(name.isNotBlank()) Text(name,fontSize=19.sp,lineHeight=23.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
     if(edit) {
@@ -850,13 +852,14 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     }
 }
 
-@Composable private fun HomeHero(track:Song,hasHistory:Boolean,resume:()->Unit) {
+@Composable private fun HomeHero(track:Song,hasHistory:Boolean,motion:@Composable ()->Unit,resume:()->Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
         Text(if(hasHistory) "Recently Played" else "From Your Library",Modifier.padding(vertical=10.dp),
             fontSize=19.sp,fontWeight=FontWeight.SemiBold)
-        Box(Modifier.fillMaxWidth().heightIn(min=152.dp,max=260.dp).aspectRatio(1.94f)
+        Box(Modifier.fillMaxWidth().heightIn(min=152.dp,max=260.dp).aspectRatio(1.65f)
             .clip(RoundedCornerShape(16.dp)).clickable(onClick=resume)) {
             Art(track,Modifier.matchParentSize(),true)
+            Box(Modifier.matchParentSize(),contentAlignment=Alignment.Center) { motion() }
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.88f)))))
             Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end=8.dp)) {
@@ -1195,10 +1198,16 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     val tint=lerp(accent,Color.White,.74f)
     val highlight=if(lightCover) lerp(accent,Color.Black,if(accent.luminance()>.42f) .64f else .25f) else tint
     val dark=lerp(accent,Color.Black,.76f)
+    var homeFilter by remember(page) { mutableIntStateOf(0) }
+    var counted by remember { mutableStateOf(prefs.getString("lastCounted","").orEmpty()) }
     var history by remember { mutableStateOf(prefs.getString("recent","").orEmpty().split("|")) }
     LaunchedEffect(id,playing) {
         if(playing) {
             delay(400)
+            if(counted!=id) {
+                counted=id
+                prefs.edit().putString("lastCounted",id).putInt("plays:$id",prefs.getInt("plays:$id",0)+1).apply()
+            }
             history=(listOf(id)+history.filter { it!=id && it.isNotEmpty() }).take(14)
             prefs.edit().putString("recent",history.joinToString("|")).apply()
         }
@@ -1258,15 +1267,23 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     var songOrder by remember {
         mutableStateOf(SongOrder.entries.firstOrNull { it.name==prefs.getString("songOrder","AZ") } ?: SongOrder.AZ)
     }
-    val results by produceState<List<Song>>(library,page,query,library,revision,collection,recent,filter,songOrder) {
+    val results by produceState<List<Song>>(library,page,query,library,revision,collection,recent,filter,songOrder,homeFilter) {
         val order=songOrder
         val currentFilter=filter
         val tab=page
         val search=query
+        val selection=homeFilter
         val section=collection
         value=withContext(Dispatchers.Default) {
             when(tab) {
-                0 -> if(section==1) library else {
+                0 -> if(section==1) library
+                else if(section==0 && selection==1) library.filter { prefs.getBoolean(it.uri.toString(),false) }
+                else if(section==0 && selection==2) recent
+                else if(section==0 && selection==3) library.mapNotNull {
+                    val plays=prefs.getInt("plays:${it.uri}",0)
+                    if(plays>0) it to plays else null
+                }.sortedByDescending { it.second }.map { it.first }
+                else {
                     val artists=recent.mapTo(hashSetOf()) { it.artist }
                     val favorites=ArrayList<Song>()
                     val similar=ArrayList<Song>()
@@ -1425,9 +1442,33 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
-        if(!opened) Column(Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).padding(top=if(page==1 || (page==3 && artistKey!=null)) 0.dp else top)) {
+        val homeVisible=page==0 && collection==0 && homeFilter==0 && closed && !warm && recent.firstOrNull()==song
+        var keepDecoder by remember { mutableStateOf(false) }
+        LaunchedEffect(video,opened,closed,homeVisible) {
+            if(video!=null && (opened || homeVisible)) keepDecoder=true
+            else if(closed || video==null) { delay(8000); keepDecoder=false }
+        }
+        val allowMotion=staticArtworkFor!=id
+        val localDecoder=if(keepDecoder && allowMotion) rememberVideoDecoder(context.applicationContext,false) else null
+        DisposableEffect(localDecoder) { onDispose { localDecoder?.release() } }
+        val motionReady=remember(id,video,online,full) { mutableStateOf(false) }
+
+        if(!opened) Column(Modifier.fillMaxSize().nestedScroll(observer).background(pageColor).drawBehind {
+            if(page==0 && collection==0) drawRect(Brush.radialGradient(
+                listOf(accent.copy(alpha=.46f),Color.Transparent),Offset(48.dp.toPx(),42.dp.toPx()),260.dp.toPx()))
+        }.padding(top=if(page==1 || (page==3 && artistKey!=null)) 0.dp else top)) {
             val albumPage=page==2 && albumKey!=null
             if(page!=1) Header(albumPage)
+            if(page==0 && collection==0) {
+                LazyRow(contentPadding=PaddingValues(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(listOf("All","Favorites","Recent","Most Played")) { n,label ->
+                        val active=n==homeFilter
+                        val bg by animateColorAsState(if(active) surfaceTone(Color.White,Color.Black) else surfaceTone(Color(0xff222227),Color(0xffe6e6ec)),tween(180),label="Home filter")
+                        Text(label,Modifier.clip(CircleShape).background(bg).clickable { homeFilter=n }.padding(horizontal=18.dp,vertical=11.dp),
+                            color=if(active) surfaceTone(Color.Black,Color.White) else secondaryText,fontSize=14.sp,fontWeight=FontWeight.Medium)
+                    }
+                }
+            }
             if(page==4) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Songs, albums, artists")},singleLine=true,shape=CircleShape)
             if(page==3) {
@@ -1457,7 +1498,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     if(albums.isEmpty()) CircularProgressIndicator()
                     else Text("Album not available",color=secondaryText)
                 }
-            } else key(page,collection,filter,songOrder) {
+            } else key(page,collection,filter,songOrder,homeFilter) {
                 LazyColumn(Modifier.fillMaxSize(),state=if(page==1) songsState else rememberLazyListState(),contentPadding=PaddingValues(top=if(page==1) top+80.dp else 0.dp,bottom=listBottom)) {
                     if(page==1) item(key="song-heading") {
                         Text(filter?.title ?: "Songs",Modifier.padding(start=20.dp,end=20.dp,bottom=20.dp),
@@ -1465,21 +1506,49 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                             maxLines=2,overflow=TextOverflow.Ellipsis)
                         if(shown.isEmpty()) Text("No songs available",Modifier.padding(20.dp),color=Color.Gray)
                     }
-                    if(page==0 && collection==0) {
+                    if(page==0 && collection==0 && homeFilter!=0 && shown.isEmpty()) item {
+                        Text(if(homeFilter==1) "Add a song to Favorites to see it here." else "Play a song to see it here.",Modifier.padding(24.dp))
+                    }
+                    if(page==0 && collection==0 && homeFilter==0) {
                         item {
                             val track=recent.firstOrNull() ?: library.first()
-                            HomeHero(track,recent.isNotEmpty()) {
+                            HomeHero(track,recent.isNotEmpty(),motion={
+                                if(homeVisible && allowMotion && (video!=null || (full && online))) {
+                                    val ready=remember(id,video) { mutableStateOf(false) }
+                                    key(id,video) { MotionArt(localDecoder,song,video,ready) { } }
+                                }
+                            }) {
                                 if(track==song && p.currentMediaItem?.mediaId==track.uri.toString() && p.mediaItemCount>0) {
                                     if(!showPause) toggle()
                                     expanded=true
                                 } else startTrack(shown.indexOf(track))
                             }
+                        }
+                        item {
                             HomeHeading("Recently Added") { collection=1 }
                             HomeGrid(library) { startTrack(shown.indexOf(it)) }
+                        }
+                        item {
+                            val picks by produceState<List<Song>>(emptyList(),recent,shown,revision) {
+                                value=withContext(Dispatchers.Default) {
+                                (shown.asSequence().filter { prefs.getBoolean(it.uri.toString(),false) } + recent.asSequence())
+                                    .distinctBy { artistId(it.artist) }.take(12).toList() }
+                            }
+                            if(picks.isNotEmpty()) {
+                                HomeHeading("Favorite Artists") { artistKey=null;page=3 }
+                                LazyRow(contentPadding=PaddingValues(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+                                    items(picks) { pick ->
+                                        Column(Modifier.width(84.dp).clickable { artistKey=artistId(pick.artist);page=3 },horizontalAlignment=Alignment.CenterHorizontally) {
+                                            HomePortrait(pick,Modifier.size(80.dp).clip(CircleShape))
+                                            Text(pick.artist,Modifier.padding(top=6.dp),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
                             HomeHeading("Recommendations") { collection=2 }
                         }
                     }
-                    itemsIndexed(if(page==0 && collection==0) shown.take(5) else shown,key={_,s->s.uri.toString()}) { i,s ->
+                    itemsIndexed(if(page==0 && collection==0 && homeFilter==0) shown.take(5) else shown,key={_,s->s.uri.toString()}) { i,s ->
                         if(page==1) {
                             val liked=remember(s.uri,revision) { prefs.getBoolean(s.uri.toString(),false) }
                             TrackRow(s,i==0,i==shown.lastIndex,song==s && playing,liked,
@@ -1635,15 +1704,6 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val targetY=(controlsY+top-square)/2*(1-mode)*(1-q)
         val fadeHeight=(displayWidth+(controlsY+16.dp-width)*mode*(1f-q))*(width/displayWidth)
         // Crossfade both static and moving covers into the same square mini artwork.
-        var keepDecoder by remember { mutableStateOf(false) }
-        LaunchedEffect(video,opened,closed) {
-            if(video!=null && opened) keepDecoder=true
-            else if(closed || video==null) { delay(8000); keepDecoder=false }
-        }
-        val allowMotion=staticArtworkFor!=id
-        val localDecoder=if(keepDecoder && allowMotion) rememberVideoDecoder(context.applicationContext,false) else null
-        DisposableEffect(localDecoder) { onDispose { localDecoder?.release() } }
-        val motionReady=remember(id,video,online,full) { mutableStateOf(false) }
         fun miniBlend():Float {
             val t=((.30f-open.value)/.23f).coerceIn(0f,1f)
             return t*t*(3f-2f*t)
