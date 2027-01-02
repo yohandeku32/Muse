@@ -941,6 +941,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     var searchDetail by remember { mutableIntStateOf(0) }
     var showLog by remember { mutableStateOf(false) }
     if(showLog) PlaybackLogDialog { showLog=false }
+    val lyricSettings = remember(prefs) { LyricSettings(prefs) }
+    var editingLyrics by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val view = LocalView.current
@@ -985,7 +987,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     val song = queue[index.coerceIn(queue.indices)]
     val id = song.uri.toString()
     var lyricsVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(expanded,up) { if (!expanded || up) lyricsVisible=false }
+    LaunchedEffect(expanded,up) { if (!expanded || up) { lyricsVisible=false; editingLyrics=false } }
     val favorite = remember(id,revision) { prefs.getBoolean(id,false) }
     val video = remember(id,revision) { prefs.getString("clip$id",null) }
     var online by remember { mutableStateOf(prefs.getBoolean("onlineArt",true)) }
@@ -1215,7 +1217,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     }
 
     BackHandler(options || up || expanded || (page==4 && query.isNotEmpty())) {
-        when { options->options=false;up->up=false;lyricsVisible->lyricsVisible=false;expanded->expanded=false;else->query="" }
+        when { options->options=false;editingLyrics->editingLyrics=false;up->up=false;lyricsVisible->lyricsVisible=false;expanded->expanded=false;else->query="" }
     }
     val playIcon = if(showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
     val movingTone=remember(id,video,online,full) { mutableStateOf<IntArray?>(null) }
@@ -1897,7 +1899,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     ),blendMode=BlendMode.DstIn)
                 } else Modifier)
                 .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { if(!expanded) expanded=true else if(up) up=false else {
-                    lyricsVisible=!lyricsVisible
+                    if (editingLyrics) editingLyrics=false else lyricsVisible=!lyricsVisible
                 } }) {
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha=if(flip.value<90f) 1f else 0f }) {
                 Art(s,Modifier.fillMaxSize(),true)
@@ -1906,7 +1908,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
                 }
                 if(hasBack || showLyrics) key(s.uri,s.revisionKey) {
-                    LyricFace(s,p,Modifier.fillMaxSize().graphicsLayer {
+                    LyricFace(s,p,lyricSettings,editingLyrics,Modifier.fillMaxSize().graphicsLayer {
                         rotationY=180f
                         alpha=if(flip.value>=90f) 1f else 0f
                     })
@@ -2019,6 +2021,20 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         }
                         if(j<queue.size-index-2) HorizontalDivider(thickness=.6.dp,color=ink.copy(.25f))
                     }
+                }
+            }
+        }
+        if (expanded && !up) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible=editingLyrics,
+                modifier=Modifier.align(Alignment.BottomCenter),
+                enter=fadeIn(tween(180))+slideInVertically(tween(260)) { it/4 },
+                exit=fadeOut(tween(140))+slideOutVertically(tween(180)) { it/5 }
+            ) {
+                LyricEditor(lyricSettings,bottom,Modifier.fillMaxWidth()
+                    .height((height-controlsY+12.dp).coerceAtMost(height*.68f))) {
+                    lyricSettings.save()
+                    editingLyrics=false
                 }
             }
         }
@@ -2141,6 +2157,12 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
             entry(Icons.Rounded.PlaylistAdd,"Add to Playlist",first=true) { panel("lists") }
+            entry(Icons.Rounded.TextFields,"Lyrics settings") {
+                options=false
+                up=false
+                lyricsVisible=true
+                editingLyrics=true
+            }
             entry(Icons.Rounded.Radio,"Start Radio") { options=false;startRadio(song) }
             entry(Icons.Rounded.Share,"Share") {
                 context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
