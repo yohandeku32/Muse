@@ -17,3 +17,12 @@ for i in range(2):
     Path(f'mirror{i}.png').write_bytes(sp.check_output(['adb','exec-out','screencap','-p']))
 wait_for("Options")
 assert shell("pidof com.yohandeku.muse").strip()
+
+from PIL import Image
+for i in range(2):
+    im=Image.open(f'mirror{i}.png')
+    # Video is white at x=270 and black at x=180. The seam is at y=828.
+    print([im.getpixel((270,y)) for y in range(814,862,4)])
+    assert im.getpixel((270,839))[0] > 120
+    assert im.getpixel((180,839))[0] < 65
+    assert im.getpixel((530,839))[0] > 120

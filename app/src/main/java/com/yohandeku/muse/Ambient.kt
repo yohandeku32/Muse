@@ -93,7 +93,7 @@ internal fun mirrorDepth(available:Float,cover:Float,limit:Float)=
 // Record once, retaining the AndroidView's hardware display list. Both
 // draws reference the same video texture; no readback or second player.
 internal fun Modifier.mirrorSource(layer:GraphicsLayer)=drawWithContent {
-    layer.record(androidx.compose.ui.unit.Density(density,fontScale),layoutDirection,IntSize(size.width.toInt(),size.height.toInt())) { this@drawWithContent.drawContent() }
+    layer.record { this@drawWithContent.drawContent() }
     drawLayer(layer)
 }
 
@@ -104,13 +104,14 @@ internal fun Modifier.mirrorSource(layer:GraphicsLayer)=drawWithContent {
     val paper=if(light) Color.White else Color.Black
     val modern=android.os.Build.VERSION.SDK_INT>=31
     Canvas(modifier.graphicsLayer { alpha=strength().coerceIn(0f,1f); clip=true }) {
+        val seam=coverHeight.roundToPx().toFloat()
         val h=size.height
         if(h<1f) return@Canvas
         drawRect(paper)
         // The seam stays at display resolution. Only the two blurred
         // passes are downsampled. Clamp prevents a transparent halo.
         fun DrawScope.mirror() {
-            translate(top=coverHeight.roundToPx().toFloat()) {
+            translate(top=seam) {
                 scale(1f,-1f,Offset.Zero) { drawLayer(source) }
             }
         }
