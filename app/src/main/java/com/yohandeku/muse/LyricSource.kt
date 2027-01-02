@@ -1,11 +1,9 @@
 package com.yohandeku.muse
 
 import android.content.Context
-import android.util.Xml
-import org.xmlpull.v1.XmlPullParser
 import java.nio.ByteBuffer
 
-internal data class Verse(val ms: Long, val text: String)
+internal data class Verse(val ms: Long, val text: String, val units: List<Syllable> = emptyList())
 
 // Nusa Music LyricsTimeline's latest-start lookup, reduced to a single lead voice.
 internal fun List<Verse>.activeAt(ms: Long): Int {
@@ -21,7 +19,7 @@ internal fun List<Verse>.activeAt(ms: Long): Int {
 private val stamp = Regex("""\[(\d{1,4}):(\d{2})(?:[.:](\d{1,3}))?]""")
 private val subWord = Regex("""<\d+:\d{2}(?:[.:]\d+)?>""")
 internal fun parseVerses(raw: String): List<Verse> {
-    if (raw.trimStart().startsWith("<") && raw.contains("<tt")) return ttml(raw)
+    if (raw.trimStart().startsWith("<") && Regex("<(?:[\\w.-]+:)?tt[ >\\s]").containsMatchIn(raw)) return ttml(raw)
     val offset = Regex("""(?i)\[offset:\s*([+-]?\d+)]""").find(raw)?.groupValues?.get(1)?.toIntOrNull() ?: 0
     val timed = mutableListOf<Verse>()
     val plain = mutableListOf<Verse>()
@@ -37,34 +35,6 @@ internal fun parseVerses(raw: String): List<Verse> {
     return timed.sortedBy { it.ms }.ifEmpty { plain }
 }
 
-private fun ttml(raw: String): List<Verse> {
-    require(!raw.contains("<!DOCTYPE",true))
-    val xml = Xml.newPullParser()
-    xml.setInput(raw.reader())
-    val rows = mutableListOf<Verse>()
-    var text: StringBuilder? = null
-    var start = -1L
-    while (xml.next() != XmlPullParser.END_DOCUMENT) {
-        when (xml.eventType) {
-            XmlPullParser.START_TAG -> if (xml.name == "p") {
-                text = StringBuilder()
-                val time = xml.getAttributeValue(null,"begin").orEmpty()
-                start = when {
-                    time.isBlank() -> -1L
-                    time.endsWith("ms") -> time.dropLast(2).toDouble().toLong()
-                    else -> (time.removeSuffix("s").split(':').fold(0.0) { t,x -> t*60+x.toDouble() }*1000).toLong()
-                }
-            }
-            XmlPullParser.TEXT -> text?.append(xml.text)
-            XmlPullParser.END_TAG -> if (xml.name == "p") {
-                val line = text?.toString().orEmpty().trim()
-                if (line.isNotEmpty()) rows.add(Verse(start,line))
-                text = null
-            }
-        }
-    }
-    return rows.filter { it.ms >= 0 }.sortedBy { it.ms }.ifEmpty { rows }
-}
 
 internal fun readVerses(context: Context, song: Song): List<Verse> {
     val tags = context.contentResolver.openAssetFileDescriptor(song.uri,"r")?.use { fd ->
@@ -80,11 +50,13 @@ internal fun readVerses(context: Context, song: Song): List<Verse> {
         }
     }.orEmpty()
     var plain = emptyList<Verse>()
+    var timed = emptyList<Verse>()
     for (tag in tags) {
         val rows = runCatching { parseVerses(tag) }.getOrNull() ?: continue
         if (rows.isEmpty()) continue
-        if (rows.first().ms >= 0) return rows
+        if (rows.any { it.units.isNotEmpty() }) return rows
+        if (rows.first().ms >= 0 && timed.isEmpty()) timed = rows
         if (plain.isEmpty()) plain = rows
     }
-    return plain
+    return timed.ifEmpty { plain }
 }
