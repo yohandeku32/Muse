@@ -1224,8 +1224,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         value=Backdrop(next,movingTone)
     }
     val staticTone=backdrop.tone
-    val target=remember(staticTone) { playerColors(staticTone) }
-    var colors by remember { mutableStateOf(target) }
+    val paletteTarget=remember(staticTone) { playerColors(staticTone) }
+    var colors by remember { mutableStateOf(paletteTarget) }
     var currentFrame by remember { mutableStateOf(backdrop) }
     var outgoing by remember { mutableStateOf<Backdrop?>(null) }
     var mix by remember { mutableFloatStateOf(1f) }
@@ -1234,8 +1234,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val scale=coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor ?: 1f
         val previous=if(mix<.5f) outgoing ?: currentFrame else currentFrame
         currentFrame=backdrop
-        if(scale<=0f || !expanded || previous.tone==staticTone && start==target) {
-            colors=target
+        if(scale<=0f || !expanded || previous.tone==staticTone && start==paletteTarget) {
+            colors=paletteTarget
             outgoing=null
             mix=1f
             return@LaunchedEffect
@@ -1251,9 +1251,9 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             elapsed+=((now-last)/1_000_000f/scale).coerceIn(0f,48f)
             last=now
             mix=FastOutSlowInEasing.transform((elapsed/PaletteDuration).coerceAtMost(1f))
-            colors=start.blend(target,mix)
+            colors=start.blend(paletteTarget,mix)
         }
-        colors=target
+        colors=paletteTarget
         outgoing=null
     }
     val (accent,ink,shade,topShade,highlight,playFill,playInk,sideFill,sideInk)=colors
