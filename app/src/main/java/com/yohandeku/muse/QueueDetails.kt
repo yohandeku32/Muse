@@ -66,6 +66,7 @@ internal fun readSpecs(context:Context,song:Song):TrackSpecs? {
         clip=true
         alpha=((progress-.25f)/.75f).coerceIn(0f,1f)
     }) {
+        Column(Modifier.fillMaxWidth().requiredHeight(extent)) {
         HorizontalDivider(color=ink.copy(.26f),thickness=.7.dp)
         Row(Modifier.fillMaxWidth().weight(1f),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(2.12f).padding(end=8.dp)) {
@@ -90,5 +91,6 @@ internal fun readSpecs(context:Context,song:Song):TrackSpecs? {
             }
         }
         HorizontalDivider(color=ink.copy(.32f),thickness=.7.dp)
+        }
     }
 }

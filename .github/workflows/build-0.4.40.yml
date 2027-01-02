@@ -1,5 +1,8 @@
 name: Muse release candidate 0.4.40
 on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/build-0.4.40.yml']
   push:
     branches: [feature/swiss-queue]
     paths: ['.github/workflows/build-0.4.40.yml', 'app/**', 'ci/lyric-editor.py']
@@ -7,6 +10,7 @@ permissions:
   contents: read
 jobs:
   release:
+    if: github.event_name == 'push' || github.head_ref == 'feature/swiss-queue'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

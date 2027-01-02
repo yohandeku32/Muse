@@ -1996,13 +1996,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     val next=queue.getOrNull(index+1)
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         val remaining=(queue.size-index-1).coerceAtLeast(0)
-                        Box(Modifier.weight(1f).padding(end=6.dp)) {
-                            if(q<.65f) Column(Modifier.graphicsLayer { alpha=(1f-q/.65f).coerceIn(0f,1f) }) {
+                        Box(Modifier.weight(1f).heightIn(min=48.dp).padding(end=6.dp),contentAlignment=Alignment.CenterStart) {
+                            if(q<.50f) Column(Modifier.graphicsLayer { alpha=(1f-q/.50f).coerceIn(0f,1f) }) {
                                 Text("Up Next",fontSize=13.sp,color=highlight)
                                 Text(next?.title ?: "End of queue",maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
                             }
-                            if(q>.35f) Row(Modifier.graphicsLayer {
-                                alpha=((q-.35f)/.65f).coerceIn(0f,1f)
+                            if(q>=.50f) Row(Modifier.graphicsLayer {
+                                alpha=((q-.50f)/.50f).coerceIn(0f,1f)
                             },verticalAlignment=Alignment.CenterVertically) {
                                 Text("Up Next",Modifier.weight(1f,fill=false),fontSize=24.sp,letterSpacing=(-.8).sp,
                                     fontWeight=FontWeight.ExtraBold,maxLines=1,overflow=TextOverflow.Ellipsis)
