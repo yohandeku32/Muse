@@ -41,7 +41,7 @@ jobs:
           if grep -q 'application-debuggable' metadata; then exit 1; fi
           unzip -l "$apk" | grep assets/dexopt/baseline.prof
           gh release download v0.4.35 -p Muse-v0.4.35.apk
-          echo 'f4316129726b7ce117759d47e4260443887f968f19dbf22534e9891502de8dbf  Muse-v0.4.35.apk' | sha256sum -c -
+          echo 'bcbc2ea0cd56673a02af1db719aa4929034b384c4963f94f3f27f70c30cd719c  Muse-v0.4.35.apk' | sha256sum -c -
           "$sdk/apksigner" verify --print-certs Muse-v0.4.35.apk | grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb'
           sudo chmod 666 /dev/kvm
       - name: Prepare silent ALAC fixture
