@@ -298,3 +298,9 @@ private val artistRequests=Semaphore(2)
         }
     }
 }
+
+@Composable internal fun HomePortrait(song:Song,modifier:Modifier) {
+    val photo=portraits.get(artistId(song.artist)) ?: AppleArtistPortraitLoader.cached(song.artist)
+    if(photo!=null) Image(photo.asImageBitmap(),null,modifier,contentScale=ContentScale.Crop)
+    else Art(song,modifier)
+}
