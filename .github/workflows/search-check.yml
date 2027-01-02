@@ -1,0 +1,106 @@
+name: Search discovery integration
+on:
+  push:
+    branches: [test/search-35]
+    paths: ['.github/workflows/search-check.yml']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:testDebugUnitTest :app:assembleDebug
+      - run: |
+          sudo chmod 666 /dev/kvm
+          python3 -m pip install pillow
+          cat > smoke.py <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          import io
+          setup=Path("ci/album-smoke.py").read_text().split("for i,(title,album,artist,track)")[0]
+          setup=setup.replace("720x1560","812x1804")
+          exec(setup.replace("    n=len(frames)",'''    tag=bytes([0])+[b"Pop",b"Indie",b"Jazz",b"Rock",b"Soul",b"Electronic"][track%6]
+              frames+=b"TCON"+struct.pack(">I",len(tag))+bytes(2)+tag
+              buf=io.BytesIO()
+              Image.new("RGB",(120,120),"ivory" if track%2 else "midnightblue").save(buf,"PNG")
+              body=bytes([0])+b"image/png"+bytes([0,3,0])+buf.getvalue()
+              frames+=b"APIC"+struct.pack(">I",len(body))+bytes(2)+body
+              n=len(frames)'''))
+          for i in range(32):
+              fixture("sample.mp3",f"Track {i:02}",f"Album {i:02}",f"Artist {i:02}",i+1)
+              dest=f"/sdcard/Music/sample{i}.mp3"
+              sp.check_call(["adb","push","sample.mp3",dest])
+              shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://"+dest)
+          time.sleep(5)
+          shell("am start -W -n com.yohandeku.muse/.Main")
+          wait_for("Settings")
+          pid=shell("pidof com.yohandeku.muse").strip()
+          tap("Search")
+          wait_for("Browse Categories")
+          snapshot("browse")
+          tap("Pop")
+          wait_for("Back to search")
+          snapshot("genre")
+          tap("Back to search")
+          shell("input tap 300 110")
+          time.sleep(.7)
+          shell("input text 01")
+          wait_for("Clear search")
+          shell("input keyevent 66")
+          time.sleep(.7)
+          snapshot("results")
+          tap("Artists")
+          tap("Artist 01")
+          wait_for("Back")
+          shell("input keyevent 4")
+          wait_for("Clear search")
+          tap("Albums")
+          tap("Album 01")
+          wait_for("Album options")
+          shell("input keyevent 4")
+          wait_for("Clear search")
+          tap("Songs")
+          tap("Track 01")
+          wait_for("Options")
+          shell("input keyevent 4")
+          tap("Clear search")
+          wait_for("Remove Track 01")
+          wait_for("Remove Artist 01")
+          wait_for("Remove Album 01")
+          snapshot("recent")
+          tap("Remove Artist 01")
+          assert "Remove Artist 01" not in labels(dump())
+          assert shell("pidof com.yohandeku.muse").strip()==pid
+          shell("am force-stop com.yohandeku.muse")
+          shell("am start -W -n com.yohandeku.muse/.Main")
+          tap("Search")
+          wait_for("Remove Track 01")
+          wait_for("Remove Album 01")
+          assert "Remove Artist 01" not in labels(dump())
+          snapshot("restored")
+          PY
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          disable-animations: false
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb shell settings put global animator_duration_scale 1.0
+            adb install -g app/build/outputs/apk/debug/app-debug.apk
+            python3 smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scroll-captures
+          path: album-captures/
