@@ -1699,7 +1699,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
         val artSize=square+(width-square)*mode
         // Measure artwork once at full size. The shared layer moves from the
         // miniature bounds to its destination without resizing TextureView.
-        val surfaceHeight=(width+(height-bar-234.dp-width)*mode).coerceAtLeast(48.dp)
+        val surfaceHeight=(width+(height-bar-234.dp-width-(if(full && allowMotion && (video!=null || online)) 36.dp else 0.dp))*mode).coerceAtLeast(48.dp)
         val displayWidth=artSize+(width-artSize)*q
         val targetY=(controlsY+top-square)/2*(1-mode)*(1-q)
         val fadeHeight=(displayWidth+(controlsY+16.dp-width)*mode*(1f-q))*(width/displayWidth)
@@ -1730,13 +1730,14 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
-        if(!closed && mode>0f && q<1f) {
-            LiveReflection(movingTone,Modifier.offset(y=surfaceHeight).fillMaxWidth()
-                .height((height-surfaceHeight).coerceAtLeast(1.dp))) {
-                val visible=(1f-kotlin.math.abs(pager.currentPage-index+pager.currentPageOffsetFraction)).coerceIn(0f,1f)
-                mode*(1f-q)*visible*((open.value-.8f)*5f).coerceIn(0f,1f)*(if(lightCover) .32f else .64f)
-            }
+        val mirror=key(id,video,online,full) { rememberGraphicsLayer() }
+        val reflecting=motionReady.value && allowMotion && full && !closed && mode>0f && q<1f
+        fun mirrorOpacity():Float {
+            val visible=(1f-kotlin.math.abs(pager.currentPage-index+pager.currentPageOffsetFraction)).coerceIn(0f,1f)
+            return mode*(1f-q)*visible*((open.value-.8f)*5f).coerceIn(0f,1f)
         }
+        if(reflecting) Box(Modifier.fillMaxSize().graphicsLayer { alpha=mirrorOpacity() }
+            .background(if(lightCover) Color.White else Color.Black))
         if(!closed || warm) HorizontalPager(pager,Modifier.fillMaxWidth().height(surfaceHeight)
             .then(if(closed) Modifier else slide)
             .graphicsLayer {
@@ -1762,7 +1763,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     drawContent()
                     // Reveal the existing full-screen blurred cover behind the artwork.
                     val topAlpha=1f-.62f*q
-                    val edgeAlpha=(1f-mode*open.value*(if(motionReady.value && i==index) .48f else 1f))*(1f-q)
+                    val edgeAlpha=(1f-mode*open.value*(if(reflecting && i==index) 0f else 1f))*(1f-q)
                     drawRect(Brush.verticalGradient(
                         0f to Color.Black.copy(alpha=topAlpha),
                         (if(motionReady.value && i==index) .76f else .63f) to Color.Black.copy(alpha=topAlpha),
@@ -1770,6 +1771,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         endY=fadeHeight.toPx().coerceAtLeast(1f)
                     ),blendMode=BlendMode.DstIn)
                 } else Modifier)
+                .then(if(reflecting && i==index) Modifier.mirrorSource(mirror) else Modifier)
                 .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { if(!expanded) expanded=true else if(up) up=false else {
                     full=!full;prefs.edit().putBoolean("full",full).apply()
                 } }) {
@@ -1784,6 +1786,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
         }
 
+        if(reflecting) {
+            val depth=mirrorDepth((height-surfaceHeight).value,surfaceHeight.value,290f).dp
+            ArtworkMirror(mirror,Modifier.offset(y=surfaceHeight).fillMaxWidth().height(depth),
+                lightCover) { mirrorOpacity() }
+        }
         if(!closed) CompositionLocalProvider(LocalContentColor provides ink) {
             // Offset children do not contribute their offsets to Box measurement.
             // Reserve the full seek and transport bounds before translating the group.
