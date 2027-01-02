@@ -75,12 +75,14 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           disable-animations: false
+          emulator-options: -no-window -gpu swiftshader -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -memory 3072
           api-level: 34
           arch: x86_64
           script: |
             adb shell settings put global animator_duration_scale 1.0
             adb install -g app/build/outputs/apk/debug/app-debug.apk
-            python3 smoke.py || { timeout 10 adb logcat -d -t 450; exit 1; }
+            adb logcat -b crash > crash.log &
+            python3 smoke.py || { cat crash.log; timeout 10 adb logcat -d -t 450; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
