@@ -189,17 +189,25 @@ def header_brightness():
     raw=sp.check_output(["adb","exec-out","screencap"])
     w,h,fmt=struct.unpack_from("<III",raw)
     assert fmt in (1,2),fmt
-    # Sample the blank strip in the middle of the home header, away from images.
+    # Sample the gap below the settings icon, clear of the greeting and filter chips.
     start=len(raw)-w*h*4
-    values=[raw[start+4*(y*w+x)+c] for y in range(90,140,5)
-            for x in range(w//2,w*2//3,5) for c in range(3)]
+    values=[raw[start+4*(y*w+x)+c] for y in range(178,198,4)
+            for x in range(w*3//4,w*9//10,5) for c in range(3)]
     return sum(values)/len(values)
+def wait_header(predicate):
+    import time
+    for _ in range(12):
+        value=header_brightness()
+        print("Header brightness",value,flush=True)
+        if predicate(value): return True
+        time.sleep(.25)
+    return False
 snapshot("home-light")
-assert header_brightness()>210
+assert wait_header(lambda value:value>210)
 tap("Settings")
 wait_for("Light")
 tap("Dark")
 snapshot("settings-dark")
 tap("Close settings")
 snapshot("home-dark")
-assert header_brightness()<50
+assert wait_header(lambda value:value<50)
