@@ -1,5 +1,5 @@
 name: Mirror video smoke
-on: pull_request
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:

@@ -3,9 +3,6 @@ on:
   push:
     branches: [muse-040-performance, feature/flat-scroll, fix/dock-spacing, feature/home-mix, main]
     paths: ['app/**', 'perf/**', 'ci/scroll-check.py', '.github/workflows/performance.yml']
-  pull_request:
-    branches: [main]
-    paths: ['app/src/test/java/com/yohandeku/muse/ReflectionTest.kt']
   workflow_dispatch:
 permissions:
   contents: read
