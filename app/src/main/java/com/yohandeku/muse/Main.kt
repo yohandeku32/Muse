@@ -1553,7 +1553,26 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             }
             }
-            val edges=Modifier.scrollEdges(pageColor,if(page==1) top else 0.dp,bottom+72.dp) {
+            val listState=key(page,collection,filter,songOrder,homeFilter) {
+                if(page==1) songsState else rememberLazyListState()
+            }
+            val fadeDistance=with(LocalDensity.current) { 44.dp.toPx() }
+            val edges=Modifier.scrollEdges(pageColor,if(page==1) top else 0.dp,bottom+72.dp,depth={
+                val state:androidx.compose.foundation.gestures.ScrollableState=when(page) {
+                    2 -> if(albumGrid) albumScroll else albumListScroll
+                    3 -> artistScroll
+                    else -> listState
+                }
+                when {
+                    (page==2 && albumKey!=null) || (page==3 && artistKey!=null) -> 0f
+                    !state.canScrollBackward -> 0f
+                    state is androidx.compose.foundation.lazy.LazyListState && state.firstVisibleItemIndex==0 ->
+                        (state.firstVisibleItemScrollOffset/fadeDistance).coerceIn(0f,1f)
+                    state===albumScroll && albumScroll.firstVisibleItemIndex==0 ->
+                        (albumScroll.firstVisibleItemScrollOffset/fadeDistance).coerceIn(0f,1f)
+                    else -> 1f
+                }
+            }) {
                 if(page==2 || page==3) 0f else heading.value
             }
             Box(Modifier.fillMaxSize().then(if(page==2 && albumKey==null) Modifier else edges)) {
@@ -1585,7 +1604,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     else Text("Album not available",color=secondaryText)
                 }
             } else key(page,collection,filter,songOrder,homeFilter) {
-                LazyColumn(Modifier.fillMaxSize(),state=if(page==1) songsState else rememberLazyListState(),contentPadding=PaddingValues(top=if(page==1) top+80.dp else 0.dp,bottom=listBottom)) {
+                LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(top=if(page==1) top+80.dp else 0.dp,bottom=listBottom)) {
                     if(page==1) item(key="song-heading") {
                         Text(filter?.title ?: "Songs",Modifier.padding(start=20.dp,end=20.dp,bottom=20.dp),
                             fontSize=33.sp,lineHeight=39.sp,letterSpacing=(-.7).sp,fontWeight=FontWeight.Bold,
@@ -2248,11 +2267,13 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
     }
 }
 
-@Composable private fun Modifier.scrollEdges(tone:Color,topInset:Dp,dock:Dp,overlap:()->Float):Modifier {
+@Composable private fun Modifier.scrollEdges(tone:Color,topInset:Dp,dock:Dp,depth:()->Float,overlap:()->Float):Modifier {
     val source=rememberGraphicsLayer()
     val upper=rememberGraphicsLayer()
     val lower=rememberGraphicsLayer()
     val effect=remember { BlurEffect(4f,4f,TileMode.Clamp) }
+    val upperEffect=remember { BlurEffect(6f,6f,TileMode.Clamp) }
+    val blendPaint=remember { Paint() }
     return drawWithContent {
         val w=size.width
         val h=size.height
@@ -2261,13 +2282,12 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
             return@drawWithContent
         }
         val modern=android.os.Build.VERSION.SDK_INT>=31
-        if(modern) {
-            source.record { this@drawWithContent.drawContent() }
-            drawLayer(source)
-        } else drawContent()
+        val amount=depth()
+        val upperHeight=minOf(h*.48f,topInset.toPx()+52.dp.toPx()+32.dp.toPx()*overlap()).toInt().toFloat()
+        source.record { this@drawWithContent.drawContent() }
         // Only rasterize the two narrow strips at reduced resolution.
         fun band(layer:GraphicsLayer,top:Boolean) {
-            val length=minOf(h*.48f,if(top) topInset.toPx()+20.dp.toPx()+56.dp.toPx()*overlap() else dock.toPx()+58.dp.toPx())
+            val length=minOf(h*.48f,if(top) upperHeight else dock.toPx()+58.dp.toPx())
             val y=if(top) 0f else h-length
             val a=if(top) 0f else length
             val b=length-a
@@ -2275,7 +2295,8 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
                 val pixels=IntSize((w/3).roundToInt().coerceAtLeast(1),(length/3).roundToInt().coerceAtLeast(1))
                 val sx=pixels.width/w
                 val sy=pixels.height/length
-                layer.renderEffect=effect
+                layer.renderEffect=if(top) upperEffect else effect
+                layer.alpha=if(top) amount else 1f
                 layer.compositingStrategy=androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
                 layer.record(Density(density,fontScale),layoutDirection,pixels) {
                     scale(sx,sy,Offset.Zero) { translate(top=-y) { drawLayer(source) } }
@@ -2284,10 +2305,27 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
                 }
                 translate(top=y) { scale(1f/sx,1f/sy,Offset.Zero) { drawLayer(layer) } }
             }
-            drawRect(Brush.verticalGradient(listOf(tone.copy(alpha=if(modern) .32f else .82f),
+            if(!top) drawRect(Brush.verticalGradient(listOf(tone.copy(alpha=if(modern) .32f else .82f),
                 tone.copy(alpha=0f)),y+a,y+b),Offset(0f,y),androidx.compose.ui.geometry.Size(w,length))
         }
-        band(upper,true)
+        // Fade the composited strip into the actual parent (including Home's radial gradient).
+        // Keep the untouched first row when the list is at its starting position.
+        if(amount>0f && upperHeight>=1f) {
+            clipRect(top=upperHeight) { drawLayer(source) }
+            clipRect(bottom=upperHeight) {
+                val canvas=drawContext.canvas
+                canvas.saveLayer(androidx.compose.ui.geometry.Rect(0f,0f,w,upperHeight),blendPaint)
+                try {
+                    drawLayer(source)
+                    band(upper,true)
+                    drawRect(Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha=1f-amount),
+                        .24f to Color.Black.copy(alpha=1f-.82f*amount),
+                        .72f to Color.Black.copy(alpha=1f-.12f*amount),
+                        1f to Color.Black,endY=upperHeight),blendMode=BlendMode.DstIn)
+                } finally { canvas.restore() }
+            }
+        } else drawLayer(source)
         band(lower,false)
     }
 }
