@@ -122,7 +122,7 @@ internal fun Modifier.mirrorSource(layer:GraphicsLayer)=drawWithContent {
         drawRect(paper)
         // Blur both sides together before feathering into the original video.
         fun DrawScope.mirror() {
-            clipRect(bottom=edge) { translate(top=edge-seam) { drawLayer(source) } }
+            clipRect(right=source.size.width.toFloat(),bottom=edge) { translate(top=edge-seam) { drawLayer(source) } }
             translate(top=edge+seam) {
                 scale(1f,-1f,Offset.Zero) { drawLayer(source) }
             }
