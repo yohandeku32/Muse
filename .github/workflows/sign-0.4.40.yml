@@ -1,0 +1,66 @@
+name: Sign and publish Muse v0.4.40
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sign-0.4.40.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency: sign-muse-040
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'yohandeku32/Muse'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_REPO: yohandeku32/Muse
+      APK: Muse-v0.4.40.apk
+      TARGET: 7d10f3619b347d1fedcebec2e8299daa55f7c186
+      CERT: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb
+    steps:
+      - name: Check release artifact and package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 53307456675 -n Muse-unsigned -D input
+          echo 'cf883b2a725810e67265e726697c201d4e2b9923f8e9b71494e36d163c3ecaa9  input/unsigned.apk' | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          echo "SDK=$sdk" >> "$GITHUB_ENV"
+          "$sdk/aapt" dump badging input/unsigned.apk > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='64' versionName='0.4.40'" metadata
+          ! grep -q application-debuggable metadata || exit 1
+      - name: Sign with permanent Muse key
+        env:
+          STORE: ${{ secrets.MUSE_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.MUSE_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$STORE" || -z "$PASS" ]]; then
+            echo "::error::Configure MUSE_KEYSTORE_BASE64 and MUSE_KEYSTORE_PASSWORD in repository Actions secrets, then rerun."
+            exit 1
+          fi
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/muse.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$STORE" | base64 --decode > "$key"
+          unset STORE
+          "$SDK/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-pass env:PASS --key-pass env:PASS --out "$APK" input/unsigned.apk
+      - name: Require original certificate and one signer
+        run: |
+          set -euo pipefail
+          "$SDK/apksigner" verify --verbose --print-certs "$APK" > verified
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERT" verified
+          test "$(grep -cE '^Signer #[0-9]+ certificate SHA-256 digest:' verified)" = 1
+          sha256sum "$APK" > "$APK.sha256"
+      - name: Publish and verify download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view v0.4.40 >/dev/null 2>&1; then
+            gh release create v0.4.40 "$APK" "$APK.sha256" --target "$TARGET" --title 'Muse v0.4.40 — Swiss Minimalist' --notes 'Compact audio details, rounded playback controls and redesigned Up Next. Signed with the original Muse v0.4.0 certificate.'
+          fi
+          gh release download v0.4.40 -p "$APK" -D verify
+          cmp "$APK" "verify/$APK"
