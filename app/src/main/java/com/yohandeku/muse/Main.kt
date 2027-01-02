@@ -984,6 +984,8 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     val scope = rememberCoroutineScope()
     val song = queue[index.coerceIn(queue.indices)]
     val id = song.uri.toString()
+    var lyricsVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded,up) { if (!expanded || up) lyricsVisible=false }
     val favorite = remember(id,revision) { prefs.getBoolean(id,false) }
     val video = remember(id,revision) { prefs.getString("clip$id",null) }
     var online by remember { mutableStateOf(prefs.getBoolean("onlineArt",true)) }
@@ -1874,7 +1876,13 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             pageSpacing=22.dp,
             userScrollEnabled=expanded && !up && opened && q==0f,beyondViewportPageCount=1) { i ->
             val s=queue.getOrNull(i) ?: return@HorizontalPager
-            Box(Modifier.fillMaxSize().then(if(mode>0 || q>0) Modifier
+            val showLyrics=lyricsVisible && i==index && expanded && !up
+            val flip=animateFloatAsState(if(showLyrics) 180f else 0f,tween(490),label="Cover flip")
+            val hasBack by remember { derivedStateOf { flip.value>0f } }
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                rotationY=flip.value
+                cameraDistance=14f*density
+            }.then(if(mode>0 || q>0) Modifier
                 .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
@@ -1889,11 +1897,19 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     ),blendMode=BlendMode.DstIn)
                 } else Modifier)
                 .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { if(!expanded) expanded=true else if(up) up=false else {
-                    full=!full;prefs.edit().putBoolean("full",full).apply()
+                    lyricsVisible=!lyricsVisible
                 } }) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha=if(flip.value<90f) 1f else 0f }) {
                 Art(s,Modifier.fillMaxSize(),true)
                 if(allowMotion && i==index && s==song && (opened || warm) && (video!=null || (full && online))) {
                     key(id,video) { MotionArt(localDecoder,song,video,motionReady) { movingTone.value=it } }
+                }
+                }
+                if(hasBack || showLyrics) key(s.uri,s.revisionKey) {
+                    LyricFace(s,p,Modifier.fillMaxSize().graphicsLayer {
+                        rotationY=180f
+                        alpha=if(flip.value>=90f) 1f else 0f
+                    })
                 }
                 if(mode>0f && topShade>0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(topShade*mode),.18f to Color.Transparent)))
