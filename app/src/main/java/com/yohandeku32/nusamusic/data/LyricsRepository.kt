@@ -1,4 +1,5 @@
 package com.yohandeku32.nusamusic.data
+import java.util.Locale
 import com.mocharealm.accompanist.lyrics.core.model.SyncedLyrics
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
 import kotlinx.coroutines.CancellationException
@@ -206,3 +207,8 @@ internal object EmbeddedLyricsSelector {
         return best
     }
 }
+
+internal fun normalizeLyricsTag(value: String): String = value
+    .lowercase(Locale.ROOT)
+    .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+    .trim().replace(Regex("\\s+"), " ")

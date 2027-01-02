@@ -1215,7 +1215,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     }
 
     BackHandler(options || up || expanded || (page==4 && query.isNotEmpty())) {
-        when { options->options=false;up->up=false;expanded->expanded=false;else->query="" }
+        when { options->options=false;up->up=false;lyricsVisible->lyricsVisible=false;expanded->expanded=false;else->query="" }
     }
     val playIcon = if(showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
     val movingTone=remember(id,video,online,full) { mutableStateOf<IntArray?>(null) }
@@ -1858,7 +1858,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
         }
         if(!closed || warm) HorizontalPager(pager,Modifier.fillMaxWidth().height(surfaceHeight)
-            .then(if(closed) Modifier else slide)
+            .then(if(closed || lyricsVisible) Modifier else slide)
             .graphicsLayer {
                 val progress=open.value
                 transformOrigin=TransformOrigin(0f,0f)

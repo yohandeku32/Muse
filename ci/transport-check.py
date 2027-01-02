@@ -18,7 +18,7 @@ if Path("alac.m4a").exists() and "Lyric fixture".encode() in Path("alac.m4a").re
     time.sleep(1)
     snapshot("lyrics")
     assert "Lyric fixture" in " ".join(labels(dump()))
-    shell("input tap 350 280")
+    shell("input keyevent BACK")
     time.sleep(1)
     assert "Lyric fixture" not in " ".join(labels(dump()))
     assert shell("pidof "+package).strip()==pid

@@ -2,7 +2,7 @@ name: Muse release candidate 0.4.38
 on:
   push:
     branches: [feature/nusa-lyrics]
-    paths: ['.github/workflows/build-0.4.38.yml']
+    paths: ['.github/workflows/build-0.4.38.yml', 'app/**', 'ci/ttml-check.py']
 permissions:
   contents: read
 jobs:
