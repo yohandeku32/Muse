@@ -80,7 +80,7 @@ jobs:
           script: |
             adb shell settings put global animator_duration_scale 1.0
             adb install -g app/build/outputs/apk/debug/app-debug.apk
-            python3 smoke.py
+            python3 smoke.py || { adb logcat -d -t 450; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
