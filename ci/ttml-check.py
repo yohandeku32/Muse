@@ -1,0 +1,21 @@
+"""Smoke-test an embedded TTML song using the existing silent fixture."""
+from pathlib import Path
+setup=Path('ci/album-smoke.py').read_text().split('tap("Albums")')[0]
+setup=setup.replace('    dest="/sdcard/Music/"+file','    if i==0: file="alac.m4a"\n    dest="/sdcard/Music/"+file')
+exec(setup)
+tap("Songs")
+wait_for("Sort songs")
+tap("First fixture")
+wait_for("Options")
+shell("input tap 350 280")
+time.sleep(1)
+snapshot("syllables")
+assert "Senja ini" in " ".join(labels(dump()))
+time.sleep(2)
+snapshot("sweep")
+time.sleep(5)
+snapshot("flow")
+wait_for("Play / Pause")
+shell("input tap 350 280")
+time.sleep(1)
+assert "Senja ini" not in " ".join(labels(dump()))
