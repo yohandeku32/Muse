@@ -1730,12 +1730,18 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
-        if(!closed && mode>0f && q<1f) {
-            LiveReflection(movingTone,Modifier.offset(y=surfaceHeight).fillMaxWidth()
-                .height((height-surfaceHeight).coerceAtLeast(1.dp))) {
-                val visible=(1f-kotlin.math.abs(pager.currentPage-index+pager.currentPageOffsetFraction)).coerceIn(0f,1f)
-                mode*(1f-q)*visible*((open.value-.8f)*5f).coerceIn(0f,1f)*(if(lightCover) .32f else .64f)
-            }
+        val mirror=rememberGraphicsLayer()
+        val reflecting=motionReady.value && allowMotion && full && !closed && mode>0f && q<1f
+        // Move the whole display list, never resize the decoder on first frame.
+        val lift by animateFloatAsState(if(reflecting) 36f else 0f,tween(180),label="Mirror seam")
+        val seamLift=lift.dp*mode*(1f-q)
+        val mirrorOpacity:()->Float = {
+            val visible=(1f-kotlin.math.abs(pager.currentPage-index+pager.currentPageOffsetFraction)).coerceIn(0f,1f)
+            mode*(1f-q)*visible*((open.value-.8f)*5f).coerceIn(0f,1f)
+        }
+        key("mirror-backdrop") {
+            if(reflecting) Box(Modifier.fillMaxSize().graphicsLayer { alpha=mirrorOpacity() }
+                .background(if(lightCover) Color.White else Color.Black))
         }
         if(!closed || warm) HorizontalPager(pager,Modifier.fillMaxWidth().height(surfaceHeight)
             .then(if(closed) Modifier else slide)
@@ -1747,7 +1753,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 scaleY=scaleX
                 translationX=(26.dp*(1-progress)+(width-w)/2*progress).toPx()
                 translationY=if(progress==0f) height.toPx() else
-                    ((miniY+8.dp)*(1-progress)+targetY*progress).toPx()
+                    ((miniY+8.dp)*(1-progress)+(targetY-seamLift)*progress).toPx()
                 alpha=if(progress==0f) 0f else 1f-miniBlend()
                 clip=true
                 val corner=(16.dp+3.dp*progress)*(1-q)*(1-mode*progress)
@@ -1762,7 +1768,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     drawContent()
                     // Reveal the existing full-screen blurred cover behind the artwork.
                     val topAlpha=1f-.62f*q
-                    val edgeAlpha=(1f-mode*open.value*(if(motionReady.value && i==index) .48f else 1f))*(1f-q)
+                    val edgeAlpha=(1f-mode*open.value*(if(reflecting && i==index) 0f else 1f))*(1f-q)
                     drawRect(Brush.verticalGradient(
                         0f to Color.Black.copy(alpha=topAlpha),
                         (if(motionReady.value && i==index) .76f else .63f) to Color.Black.copy(alpha=topAlpha),
@@ -1770,6 +1776,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                         endY=fadeHeight.toPx().coerceAtLeast(1f)
                     ),blendMode=BlendMode.DstIn)
                 } else Modifier)
+                .then(if(reflecting && i==index) Modifier.mirrorSource(mirror) else Modifier)
                 .clickable(interactionSource=remember { MutableInteractionSource() },indication=null) { if(!expanded) expanded=true else if(up) up=false else {
                     full=!full;prefs.edit().putBoolean("full",full).apply()
                 } }) {
@@ -1784,6 +1791,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
         }
 
+        key("mirror-output") { if(reflecting) {
+            val depth=mirrorDepth((height-surfaceHeight+seamLift).value,surfaceHeight.value,290f).dp
+            ArtworkMirror(mirror,surfaceHeight,Modifier.offset(y=surfaceHeight-seamLift).fillMaxWidth().height(depth),
+                lightCover,mirrorOpacity)
+        } }
         if(!closed) CompositionLocalProvider(LocalContentColor provides ink) {
             // Offset children do not contribute their offsets to Box measurement.
             // Reserve the full seek and transport bounds before translating the group.

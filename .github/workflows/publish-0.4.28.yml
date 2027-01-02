@@ -1,0 +1,76 @@
+name: Publish signed Muse 0.4.28
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.4.28.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: Muse-unsigned
+          run-id: 53247580587
+          github-token: ${{ github.token }}
+          path: build-input
+      - name: Verify offline signature and release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.28.apk
+          echo '2fe1ded1843d3b3c4a2899b3b3e7be8b94c2301f15fec66284d3d2b2caa84967  build-input/unsigned.apk' | sha256sum -c -
+          git diff --exit-code 9ed6dc7f7c2ccec11423ab82f79098b2b4579823 HEAD -- app settings.gradle
+          python3 ci/assemble_signed.py build-input/unsigned.apk ci/v0.4.28.signature.json "$apk"
+          echo 'f556c5e12174679916cd06b88c5f5c9acf1dc90c1e841f90dfed19c6ebe7a319  Muse-v0.4.28.apk' | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > verification
+          cat verification
+          grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb' verification
+          "$sdk/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='com.yohandeku.muse' versionCode='52' versionName='0.4.28'" metadata
+          if grep -q 'application-debuggable' metadata; then exit 1; fi
+          unzip -l "$apk" | grep assets/dexopt/baseline.prof
+          gh release download v0.4.27 -p Muse-v0.4.27.apk
+          echo '7a72414981efe9762924c3009e62467f1153a988de189a2f5a833f78962cd45f  Muse-v0.4.27.apk' | sha256sum -c -
+          "$sdk/apksigner" verify --print-certs Muse-v0.4.27.apk | grep -F 'certificate SHA-256 digest: d100f65a6945893131a917cabb64d6c8b65ee5e0abdc629d37d19b249b0e5acb'
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          ffmpeg -loglevel error -f lavfi -i anullsrc=r=44100:cl=stereo -t 90 -c:a alac -metadata title="First fixture" -metadata artist="Muse Test" -metadata album="Alpha Album" alac.m4a
+      - name: Test in-place upgrade on Android 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb install -g Muse-v0.4.27.apk
+            adb install -r Muse-v0.4.28.apk
+            adb shell dumpsys package com.yohandeku.muse | grep 'versionName=0.4.28'
+            adb shell am force-stop com.yohandeku.muse
+            python3 ci/transport-check.py
+            adb shell pidof com.yohandeku.muse
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Signed-album-captures
+          path: album-captures/
+      - name: Publish verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Muse-v0.4.28.apk
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create v0.4.28 "$apk" "$apk.sha256" --target "$GITHUB_SHA" --title 'Muse v0.4.28 — Sharp Artwork Reflection' --notes 'Immersive mode mirrors the original video layer with a sharp seam, progressive GPU blur on Android 12+ and a soft fade behind controls. Original Muse v0.4.0 signing certificate. Android 10+.'
+          gh release download v0.4.28 -p "$apk" -D verify
+          cmp "$apk" "verify/$apk"
