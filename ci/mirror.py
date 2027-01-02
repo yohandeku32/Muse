@@ -15,4 +15,5 @@ print(shell('logcat -d -t 300 | grep -E "AndroidRuntime|FATAL|signal|Illegal" ||
 for i in range(2):
     time.sleep(2)
     Path(f'mirror{i}.png').write_bytes(sp.check_output(['adb','exec-out','screencap','-p']))
+wait_for("Options")
 assert shell("pidof com.yohandeku.muse").strip()

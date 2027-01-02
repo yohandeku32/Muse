@@ -1730,17 +1730,19 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }
-        val mirror=key(id,video,online,full) { rememberGraphicsLayer() }
+        val mirror=rememberGraphicsLayer()
         val reflecting=motionReady.value && allowMotion && full && !closed && mode>0f && q<1f
         // Move the whole display list, never resize the decoder on first frame.
         val lift by animateFloatAsState(if(reflecting) 36f else 0f,tween(180),label="Mirror seam")
         val seamLift=lift.dp*mode*(1f-q)
-        fun mirrorOpacity():Float {
+        val mirrorOpacity:()->Float = {
             val visible=(1f-kotlin.math.abs(pager.currentPage-index+pager.currentPageOffsetFraction)).coerceIn(0f,1f)
-            return mode*(1f-q)*visible*((open.value-.8f)*5f).coerceIn(0f,1f)
+            mode*(1f-q)*visible*((open.value-.8f)*5f).coerceIn(0f,1f)
         }
-        if(reflecting) Box(Modifier.fillMaxSize().graphicsLayer { alpha=mirrorOpacity() }
-            .background(if(lightCover) Color.White else Color.Black))
+        key("mirror-backdrop") {
+            if(reflecting) Box(Modifier.fillMaxSize().graphicsLayer { alpha=mirrorOpacity() }
+                .background(if(lightCover) Color.White else Color.Black))
+        }
         if(!closed || warm) HorizontalPager(pager,Modifier.fillMaxWidth().height(surfaceHeight)
             .then(if(closed) Modifier else slide)
             .graphicsLayer {
@@ -1789,11 +1791,11 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
         }
 
-        if(reflecting) {
+        key("mirror-output") { if(reflecting) {
             val depth=mirrorDepth((height-surfaceHeight+seamLift).value,surfaceHeight.value,290f).dp
             ArtworkMirror(mirror,surfaceHeight,Modifier.offset(y=surfaceHeight-seamLift).fillMaxWidth().height(depth),
-                lightCover) { mirrorOpacity() }
-        }
+                lightCover,mirrorOpacity)
+        } }
         if(!closed) CompositionLocalProvider(LocalContentColor provides ink) {
             // Offset children do not contribute their offsets to Box measurement.
             // Reserve the full seek and transport bounds before translating the group.
