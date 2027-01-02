@@ -711,13 +711,13 @@ private fun Modifier.playbackBounce(source: MutableInteractionSource): Modifier 
 @Composable fun Info(song:Song,mod:Modifier,small:Boolean=false,collapse:Float=0f) {
     Column(mod) {
         val title=song.title.substringBefore(" (")
-        Text(if(small) song.title else title,Modifier.songScroll(),fontSize=if(small) 15.sp else (28f-13f*collapse).sp,
+        Text(if(small) song.title else title,Modifier.songScroll(),fontSize=if(small) 15.sp else (28f-9f*collapse).sp,
             overflow=TextOverflow.Ellipsis,color=LocalContentColor.current,lineHeight=if(small) 19.sp else 30.sp,
             fontWeight=FontWeight.Bold,maxLines=1)
         if(!small && title!=song.title && collapse<1f) Text(song.title.substringAfter(" (").removeSuffix(")"),
             modifier=Modifier.height(22.dp*(1f-collapse)).alpha(1f-collapse).songScroll(),fontSize=19.sp,lineHeight=22.sp,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
         Text(song.artist,Modifier.songScroll(),color=LocalContentColor.current.copy(.81f),maxLines=1,overflow=TextOverflow.Ellipsis,
-            fontSize=if(small) 13.sp else (16f-3f*collapse).sp)
+            fontSize=if(small) 13.sp else (16f-2f*collapse).sp,letterSpacing=(1.4f*collapse).sp)
     }
 }
 fun time(ms:Long) = "%d:%02d".format(ms/60000,ms/1000%60)
@@ -1916,7 +1916,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 if(mode>0f && topShade>0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(topShade*mode),.18f to Color.Transparent)))
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha=sheet.value }.background(Brush.verticalGradient(
-                    listOf(Color.Transparent,Color.Transparent,shade.copy(.54f),shade.copy(.82f)))))
+                    listOf(Color.Transparent,Color.Transparent,shade.copy(.28f),shade.copy(.94f)))))
             }
         }
 
@@ -1934,7 +1934,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 val reserve = (t / .72f).coerceIn(0f,1f)
                 val actionsAlpha = (1f - t * 3f).coerceIn(0f,1f)
                 Box(Modifier.fillMaxWidth()) {
-                    val inset = 96.dp*actionsAlpha + (width-44.dp)*.58f*reserve
+                    val inset = 96.dp*actionsAlpha + (width-44.dp)*.53f*reserve
                     Crossfade(song,Modifier.fillMaxWidth().padding(end=inset)) {
                         Info(it,Modifier.fillMaxWidth(),collapse=reserve)
                     }
@@ -1947,10 +1947,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 val seekAlpha = maxOf(1f-t/.16f,(t-.87f)/.13f).coerceIn(0f,1f)
                 Box(Modifier.offset(y=78.dp-30.dp*t).alpha(seekAlpha)) { Timeline(p,song,playing,highlight) }
                 Row(Modifier.align(Alignment.TopEnd).offset(y=163.dp*(1f-t))
-                    .fillMaxWidth(1f-.45f*reserve).height(80.dp-40.dp*t),
+                    .fillMaxWidth(1f-.50f*reserve).height(80.dp-40.dp*t),
                     horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                     listOf(Icons.Rounded.SkipPrevious,playIcon,Icons.Rounded.SkipNext).forEachIndexed { i,icon ->
-                        val end=10.dp
+                        val end=10.dp+28.dp*t
                         val edge=38.dp
                         val shape=when(i) {
                             0 -> RoundedCornerShape(edge,end,end,edge)
@@ -1973,7 +1973,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
             }
             // Move the queue with the buttons so it cannot cover them mid-drag.
             val peek=bar-14.dp
-            val sheetTint=ink.copy(alpha=.09f+.025f*(topShade/.46f))
+            val sheetTint=ink.copy(alpha=.09f*(1f-q))
             val queueTravel=with(LocalDensity.current) { (panelH-peek).toPx().coerceAtLeast(1f) }
             val dragQueue=Modifier.draggable(rememberDraggableState { delta ->
                 sheet.drag(delta,queueTravel)
@@ -1990,24 +1990,34 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical=10.dp)
                         .size(34.dp,5.dp).clip(CircleShape).background(ink.copy(.42f)))
                     if(q>0f) key(song.uri) {
-                        val extent=minOf(96.dp*LocalDensity.current.fontScale,(panelH-bar-56.dp).coerceAtLeast(0.dp))
+                        val extent=minOf(68.dp*LocalDensity.current.fontScale,(panelH-bar-56.dp).coerceAtLeast(0.dp))
                         QueueDetails(song,ink,q,extent)
                     }
                     val next=queue.getOrNull(index+1)
                     Row(verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).padding(end=12.dp)) {
-                            Text("Up Next",fontSize=13.sp,color=highlight)
-                            Text(if(q>.5f) (if(queue.size-index==2) "1 song" else "${queue.size-index-1} songs") else next?.title ?: "End of queue",
-                                modifier=Modifier.alpha((kotlin.math.abs(q-.5f)*5f).coerceIn(0f,1f)),maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
+                        val remaining=(queue.size-index-1).coerceAtLeast(0)
+                        Box(Modifier.weight(1f).heightIn(min=48.dp).padding(end=6.dp),contentAlignment=Alignment.CenterStart) {
+                            if(q<.50f) Column(Modifier.graphicsLayer { alpha=(1f-q/.50f).coerceIn(0f,1f) }) {
+                                Text("Up Next",fontSize=13.sp,color=highlight)
+                                Text(next?.title ?: "End of queue",maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
+                            }
+                            if(q>=.50f) Row(Modifier.graphicsLayer {
+                                alpha=((q-.50f)/.50f).coerceIn(0f,1f)
+                            },verticalAlignment=Alignment.CenterVertically) {
+                                Text("Up Next",Modifier.weight(1f,fill=false),fontSize=24.sp,letterSpacing=(-.8).sp,
+                                    fontWeight=FontWeight.ExtraBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text(if(remaining==1) "1 song" else "$remaining songs",Modifier.padding(start=12.dp),
+                                    fontSize=13.sp,color=ink.copy(.78f),maxLines=1)
+                            }
                         }
                         Action(Icons.Rounded.Add,"Choose song") { up=false;expanded=false;page=1 }
                         Action(Icons.Rounded.QueueMusic,"Queue") { up=!up }
                     }
                 }
-                if(q>.22f) LazyColumn(Modifier.weight(1f).clipToBounds().graphicsLayer { alpha=queueVisibility(q) }.padding(top=14.dp)) {
+                if(q>.22f) LazyColumn(Modifier.weight(1f).clipToBounds().graphicsLayer { alpha=queueVisibility(q) }.padding(top=4.dp)) {
                     items((queue.size-index-1).coerceAtLeast(0)) { j ->
                         val s=queue.getOrNull(index+1+j) ?: return@items
-                        Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable { select(index+1+j) },
+                        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable { select(index+1+j) },
                             verticalAlignment=Alignment.CenterVertically) {
                             Text(s.title,Modifier.weight(1f).padding(end=12.dp),fontSize=16.sp,
                                 maxLines=1,overflow=TextOverflow.Ellipsis)

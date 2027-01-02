@@ -1,0 +1,57 @@
+name: Muse release candidate 0.4.40
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/build-0.4.40.yml']
+  push:
+    branches: [feature/swiss-queue]
+    paths: ['.github/workflows/build-0.4.40.yml', 'app/**', 'ci/lyric-editor.py']
+permissions:
+  contents: read
+jobs:
+  release:
+    if: github.event_name == 'push' || github.head_ref == 'feature/swiss-queue'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: gradle :app:testReleaseUnitTest :app:assembleRelease
+      - run: cp app/build/outputs/apk/release/*unsigned.apk unsigned.apk && sha256sum unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Muse-unsigned
+          path: unsigned.apk
+      - name: Check availability of release signing
+        if: ${{ github.event_name == 'push' }}
+        env:
+          CONFIGURED: ${{ secrets.MUSE_KEYSTORE_BASE64 != '' || secrets.SIGNING_KEY != '' || secrets.KEYSTORE_BASE64 != '' }}
+        run: echo "Signing configured $CONFIGURED"
+      - name: Prepare isolated TTML playback test
+        run: |
+          sudo chmod 666 /dev/kvm
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass testonly -keypass testonly -alias test -keyalg RSA -dname CN=Emulator -validity 2
+          "$sdk/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:testonly --out test.apk unsigned.apk
+          python3 -m pip install imageio-ffmpeg
+          lyrics='<tt xmlns="http://www.w3.org/ns/ttml"><head><metadata><songwriters><songwriter>Muse Test Writer</songwriter></songwriters></metadata></head><body><div><p begin="0s" end="10s"><span begin="0s" end="4s">Se</span><span begin="4s" end="8s">nja</span> <span begin="8s" end="10s">ini</span></p><p begin="10s" end="14s">Di tepi kota</p><p begin="14s" end="21s">Langit merona</p></div></body></tt>'
+          "$(python3 -c 'import imageio_ffmpeg as f;print(f.get_ffmpeg_exe())')" -loglevel error -f lavfi -i anullsrc=r=44100:cl=stereo -t 90 -metadata lyrics="$lyrics" -c:a alac -metadata title="First fixture" -metadata artist="Muse Test" -metadata album="Alpha Album" alac.m4a
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb install -g test.apk
+            python3 ci/lyric-editor.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TTML-captures
+          path: album-captures/

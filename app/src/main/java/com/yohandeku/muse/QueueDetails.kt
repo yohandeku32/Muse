@@ -66,28 +66,18 @@ internal fun readSpecs(context:Context,song:Song):TrackSpecs? {
         clip=true
         alpha=((progress-.25f)/.75f).coerceIn(0f,1f)
     }) {
+        Column(Modifier.fillMaxWidth().requiredHeight(extent)) {
+        HorizontalDivider(color=ink.copy(.26f),thickness=.7.dp)
         Row(Modifier.fillMaxWidth().weight(1f),verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1.46f).padding(end=8.dp)) {
+            Column(Modifier.weight(2.12f).padding(end=8.dp)) {
                 Text("MUSE "+code.takeLast(5).chunked(3).joinToString("-")+"    "+time(song.duration),
                     color=ink,fontWeight=FontWeight.Bold,fontSize=13.sp,lineHeight=18.sp,maxLines=1)
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Canvas(Modifier.size(19.dp,12.dp)) {
-                        for(j in 0..2) {
-                            val path=androidx.compose.ui.graphics.Path()
-                            val x=size.width*j*.18f
-                            path.moveTo(x,center.y)
-                            path.cubicTo(x+size.width*.2f,-size.height*.65f,x+size.width*.4f,size.height*1.65f,x+size.width*.62f,center.y)
-                            drawPath(path,sub,style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-                        }
-                    }
-                    Text(details?.grade ?: "AUDIO",Modifier.padding(start=5.dp),color=sub,
-                        fontSize=10.sp,lineHeight=16.sp,letterSpacing=1.8.sp,maxLines=1)
-                }
-                Text(details?.line ?: song.album,color=sub,fontSize=12.sp,lineHeight=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(details?.rights ?: song.artist,color=sub,fontSize=12.sp,lineHeight=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(listOfNotNull(details?.grade,details?.line ?: song.album).joinToString("   "),
+                    color=sub,fontSize=10.sp,lineHeight=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
             }
-            Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {
-                Canvas(Modifier.fillMaxWidth().height(38.dp)) {
+            VerticalDivider(Modifier.height(36.dp),thickness=.7.dp,color=ink.copy(.26f))
+            Column(Modifier.weight(1f).padding(start=10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                Canvas(Modifier.fillMaxWidth().height(26.dp)) {
                     val module=size.width/bars.size
                     bars.forEachIndexed { i,bar ->
                         if(bar) {
@@ -97,9 +87,10 @@ internal fun readSpecs(context:Context,song:Song):TrackSpecs? {
                     }
                 }
                 Text(code.chunked(5).joinToString(" "),fontFamily=FontFamily.Monospace,
-                    color=sub,fontSize=10.sp,lineHeight=16.sp,letterSpacing=1.3.sp,maxLines=1)
+                    color=sub,fontSize=9.sp,lineHeight=13.sp,letterSpacing=.6.sp,maxLines=1)
             }
         }
         HorizontalDivider(color=ink.copy(.32f),thickness=.7.dp)
+        }
     }
 }
