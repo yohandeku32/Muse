@@ -119,7 +119,7 @@ internal fun Modifier.mirrorSource(layer:GraphicsLayer)=drawWithContent {
             val rows=ceil(h/step).toInt().coerceAtLeast(1)
             val sx=w/size.width
             val sy=rows/h
-            node.compositingStrategy=CompositingStrategy.Offscreen
+            node.compositingStrategy=androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
             node.renderEffect=if(modern) BlurEffect(radius*sx,radius*sy,TileMode.Clamp) else null
             node.record(size=IntSize(w,rows)) {
                 scale(sx,sy,Offset.Zero) { mirror() }
