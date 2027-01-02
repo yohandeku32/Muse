@@ -1765,7 +1765,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                     val edgeAlpha=(1f-mode*open.value*(if(motionReady.value && i==index) .48f else 1f))*(1f-q)
                     drawRect(Brush.verticalGradient(
                         0f to Color.Black.copy(alpha=topAlpha),
-                        .76f to Color.Black.copy(alpha=topAlpha),
+                        (if(motionReady.value && i==index) .76f else .63f) to Color.Black.copy(alpha=topAlpha),
                         1f to Color.Black.copy(alpha=edgeAlpha),
                         endY=fadeHeight.toPx().coerceAtLeast(1f)
                     ),blendMode=BlendMode.DstIn)

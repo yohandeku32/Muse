@@ -3,6 +3,10 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class ReflectionTest {
+    @Test fun uniformFrameStaysUniform() {
+        val data=artworkSample(IntArray(1024){0x112233},1f,2f)
+        assertTrue(data.all { it==0x112233 })
+    }
     @Test fun mirrorsOnlyVerticalAxisAndPreservesAmbient() {
         val pixels=IntArray(1024) { (it/32 shl 16) or (it%32) }
         val data=artworkSample(pixels,1f,1f)
