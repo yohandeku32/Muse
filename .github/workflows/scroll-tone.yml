@@ -1,0 +1,87 @@
+name: Test library scroll and solid cover changes
+on:
+  push:
+    branches: [test/verify-playback-32]
+    paths: ['.github/workflows/scroll-tone.yml']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:testDebugUnitTest :app:assembleDebug
+      - run: |
+          sudo chmod 666 /dev/kvm
+          python3 -m pip install pillow
+          cat > smoke.py <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          import io
+          setup=Path("ci/album-smoke.py").read_text().split("for i,(title,album,artist,track)")[0]
+          exec(setup.replace("    n=len(frames)",'''    buf=io.BytesIO()
+              Image.new("RGB",(120,120),"ivory" if track%2 else "midnightblue").save(buf,"PNG")
+              body=bytes([0])+b"image/png"+bytes([0,3,0])+buf.getvalue()
+              frames+=b"APIC"+struct.pack(">I",len(body))+bytes(2)+body
+              n=len(frames)'''))
+          for i in range(32):
+              fixture("sample.mp3",f"Track {i:02}",f"Album {i:02}",f"Artist {i:02}",i+1)
+              dest=f"/sdcard/Music/sample{i}.mp3"
+              sp.check_call(["adb","push","sample.mp3",dest])
+              shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://"+dest)
+          time.sleep(5)
+          shell("am start -W -n com.yohandeku.muse/.Main")
+          wait_for("Settings")
+          pid=shell("pidof com.yohandeku.muse").strip()
+          for tab in ["Home","Albums","Artists","Search","Songs"]:
+              if tab!="Home": tap(tab)
+              time.sleep(1)
+              shell("input swipe 360 1070 360 480 520")
+              time.sleep(1.5)
+              snapshot(tab)
+              if tab=="Artists":
+                  tap("Settings")
+                  shell("input keyevent 4")
+                  time.sleep(1)
+                  snapshot("artists-return")
+              shell("input swipe 360 400 360 1250 230")
+              time.sleep(1.2)
+              assert shell("pidof com.yohandeku.muse").strip()==pid
+          tap("Track 00")
+          wait_for("Options")
+          snapshot("before")
+          node=wait_for("Next")
+          l,t,r,b=map(int,re.findall(r"\d+",node.get("bounds")))
+          rec=sp.Popen(["adb","shell","screenrecord","--time-limit","6","/sdcard/transition.mp4"])
+          time.sleep(1.5)
+          shell(f"input tap {(l+r)//2} {(t+b)//2}")
+          rec.wait()
+          if rec.returncode==0: sp.call(["adb","pull","/sdcard/transition.mp4","album-captures/"])
+          wait_for("Track 01")
+          snapshot("after")
+          assert shell("pidof com.yohandeku.muse").strip()==pid
+          PY
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          disable-animations: false
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb shell settings put global animator_duration_scale 1.0
+            adb install -g app/build/outputs/apk/debug/app-debug.apk
+            python3 smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scroll-captures
+          path: album-captures/
