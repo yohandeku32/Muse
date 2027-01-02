@@ -1,5 +1,4 @@
-package com.yohandeku.muse
-// Adapted from yohandeku32/nusamusic @ 6d4565b.
+package com.yohandeku32.nusamusic.data
 
 /** Authored roles remain separate; absence is represented by an empty list. */
 data class SongCredits(
