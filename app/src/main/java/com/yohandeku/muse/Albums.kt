@@ -107,7 +107,7 @@ private val mutedAlbum:Color @Composable get()=surfaceTone(Color(0xffbcbcc0),sec
 }
 
 @Composable internal fun AlbumLibrary(albums:List<AlbumCollection>,order:AlbumOrder,sort:(AlbumOrder)->Unit,
-    grid:Boolean,layout:(Boolean)->Unit,gridState:LazyGridState,listState:LazyListState,bottom:Dp,
+    grid:Boolean,layout:(Boolean)->Unit,gridState:LazyGridState,listState:LazyListState,bottom:Dp,edges:Modifier=Modifier,
     open:(AlbumCollection)->Unit) {
     // The first item follows the selected order, so sort works consistently in both views.
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)) {
@@ -116,7 +116,7 @@ private val mutedAlbum:Color @Composable get()=surfaceTone(Color(0xffbcbcc0),sec
             Box(Modifier.fillMaxWidth().padding(24.dp),Alignment.Center) { CircularProgressIndicator() }
         } else if(grid) {
             val remaining=remember(albums) { albums.drop(1) }
-            LazyVerticalGrid(columns=GridCells.Fixed(2),state=gridState,
+            LazyVerticalGrid(modifier=edges,columns=GridCells.Fixed(2),state=gridState,
                 contentPadding=PaddingValues(top=8.dp,bottom=bottom),
                 verticalArrangement=Arrangement.spacedBy(10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 item(key=albums.first().key,span={GridItemSpan(maxLineSpan)},contentType="hero") {
@@ -126,7 +126,7 @@ private val mutedAlbum:Color @Composable get()=surfaceTone(Color(0xffbcbcc0),sec
                     AlbumCard(album,false) { open(album) }
                 }
             }
-        } else LazyColumn(state=listState,contentPadding=PaddingValues(top=8.dp,bottom=bottom),
+        } else LazyColumn(modifier=edges,state=listState,contentPadding=PaddingValues(top=8.dp,bottom=bottom),
             verticalArrangement=Arrangement.spacedBy(3.dp)) {
             items(albums,key={it.key},contentType={"album-row"}) { album ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(surfaceTone(Color(0xff202022)))
