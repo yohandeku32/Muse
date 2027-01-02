@@ -624,10 +624,11 @@ internal fun analyzeCover(source:Bitmap,cache:Boolean=true):CoverTone {
     }
 }
 
-@Composable private fun Glow(song:Song,live:State<IntArray?>?,opacity:()->Float) {
-    val sourceTone=coverTone(song)
+private data class Backdrop(val tone:CoverTone?,val live:State<IntArray?>)
+
+@Composable private fun Glow(sourceTone:CoverTone?,live:State<IntArray?>?,opacity:()->Float) {
     val base=sourceTone?.texture
-    val hue by animateColorAsState(sourceTone?.accent ?: Color.Gray,tween(920),label="Background hue")
+    val hue=sourceTone?.accent ?: Color.Gray
     val light=sourceTone?.light ?: false
     val texture=base
     val motion=rememberInfiniteTransition(label="Drift")
@@ -903,7 +904,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
 }
 
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalAnimationApi::class)
 @Composable fun Muse(p:MediaController,library:List<Song>,window:android.view.Window,scanning:Boolean,deleteSong:(Song)->Unit,onLight:(Boolean)->Unit,scan:()->Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("muse",0) }
@@ -1195,10 +1196,23 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
     }
     val playIcon = if(showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
     val movingTone=remember(id,video,online,full) { mutableStateOf<IntArray?>(null) }
-    val staticTone=coverTone(song)
+    // Keep the complete outgoing palette until the next cover has actually resolved.
+    val backdrop by produceState(Backdrop(null,movingTone),id,song.revisionKey,movingTone) {
+        val bitmap=readArt(context.contentResolver,song,160)
+        val next=bitmap?.let { image ->
+            tones.get(image) ?: withContext(Dispatchers.Default) {
+                try { analyzeCover(image) } catch(_:RuntimeException) { null }
+            }
+        }
+        value=Backdrop(next,movingTone)
+    }
+    val staticTone=backdrop.tone
     val accent by animateColorAsState(staticTone?.accent ?: Color(0xff666666),tween(880))
     val lightCover=staticTone?.light ?: false
-    val ink=if(lightCover) Color(0xff101215) else Color.White
+    val ink by animateColorAsState(if(lightCover) Color(0xff101215) else Color.White,tween(380),label="Player ink")
+    val shade by animateColorAsState(staticTone?.solid ?: if(lightCover) staticTone?.accent ?: Color.White else Color.Black,
+        tween(520),label="Artwork shade")
+    val topShade by animateFloatAsState(if(lightCover) 0f else .46f,tween(520),label="Top shade")
     val tint=lerp(accent,Color.White,.74f)
     val highlight=if(lightCover) lerp(accent,Color.Black,if(accent.luminance()>.42f) .64f else .25f) else tint
     val dark=lerp(accent,Color.Black,.76f)
@@ -1670,6 +1684,7 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
         }.background(Color.Black)) {
+            if(userPaging) {
             // Read the continuous pager fraction only in the layer, not in the
             // composition containing the entire library and playback controls.
             val pair by remember(pager,queue.size) {
@@ -1680,9 +1695,17 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 }
             }
             val (low,high)=pair
-            Glow(queue[low],if(low==index) movingTone else null) { 1f }
-            if(high!=low) Glow(queue[high],if(high==index) movingTone else null) {
+            Glow(coverTone(queue[low]) ?: staticTone,if(low==index) movingTone else null) { 1f }
+            if(high!=low) Glow(coverTone(queue[high]) ?: staticTone,if(high==index) movingTone else null) {
                 (pager.currentPage-low+pager.currentPageOffsetFraction).coerceIn(0f,1f)
+            }
+            } else {
+                // Keep the outgoing layer opaque underneath the incoming one.
+                AnimatedContent(targetState=backdrop,contentKey={ it.tone },transitionSpec={
+                    (fadeIn(tween(520)) togetherWith ExitTransition.KeepUntilTransitionsFinished).using(null)
+                },label="Artwork background") { frame ->
+                    Glow(frame.tone,frame.live) { 1f }
+                }
             }
         }
         val trackProgress=produceState(0f,song,p,playing) {
@@ -1807,10 +1830,10 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                 if(allowMotion && i==index && s==song && (opened || warm) && (video!=null || (full && online))) {
                     key(id,video) { MotionArt(localDecoder,song,video,motionReady) { movingTone.value=it } }
                 }
-                if(mode>0f && !lightCover) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    0f to Color.Black.copy(.46f*mode),.18f to Color.Transparent)))
+                if(mode>0f && topShade>0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    0f to Color.Black.copy(topShade*mode),.18f to Color.Transparent)))
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha=sheet.value }.background(Brush.verticalGradient(
-                    listOf(Color.Transparent,Color.Transparent,(staticTone?.solid ?: if(lightCover) accent else Color.Black).copy(.54f),(staticTone?.solid ?: if(lightCover) accent else Color.Black).copy(.82f)))))
+                    listOf(Color.Transparent,Color.Transparent,shade.copy(.54f),shade.copy(.82f)))))
             }
         }
 
@@ -1852,11 +1875,15 @@ private suspend fun profilePhoto(context:Context, uri:Uri):Bitmap? = withContext
                             else -> CircleShape
                         }
                         val press = remember { MutableInteractionSource() }
+                        val keyColor by animateColorAsState(if(i==1) (if(lightCover) Color.Black else tint)
+                            else Color.White.copy(if(lightCover) .72f else .15f),tween(420),label="Transport background")
+                        val symbol by animateColorAsState(if(lightCover) { if(i==1) Color.White else Color(0xff101215) }
+                            else if(i==1) dark else tint,tween(420),label="Transport icon")
                         Box(Modifier.weight(if(i==1) 2.3f else 1f).fillMaxHeight().playbackBounce(press).clip(shape)
-                            .background(if(i==1) (if(lightCover) Color.Black else tint) else Color.White.copy(if(lightCover) .72f else .15f))
+                            .background(keyColor)
                             .clickable(interactionSource = press, indication = LocalIndication.current) { if(i==1) toggle() else move(i-1) },Alignment.Center) {
                             Icon(icon,listOf("Previous","Play / Pause","Next")[i],
-                                Modifier.size(if(i==1) 33.dp-7.dp*t else 26.dp-5.dp*t),tint=if(lightCover) { if(i==1) Color.White else ink } else if(i==1) dark else tint)
+                                Modifier.size(if(i==1) 33.dp-7.dp*t else 26.dp-5.dp*t),tint=symbol)
                         }
                     }
                 }
