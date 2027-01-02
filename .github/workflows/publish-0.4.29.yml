@@ -49,7 +49,7 @@ jobs:
         run: |
           python3 -m pip install imageio-ffmpeg
           "$(python3 -c 'import imageio_ffmpeg as f;print(f.get_ffmpeg_exe())')" -loglevel error -f lavfi -i anullsrc=r=44100:cl=stereo -t 90 -c:a alac -metadata title="First fixture" -metadata artist="Muse Test" -metadata album="Alpha Album" alac.m4a
-      - name: Test in-place upgrade on Android 14
+      - name: Test in-place upgrade and theme persistence on Android 14
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
