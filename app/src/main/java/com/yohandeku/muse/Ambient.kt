@@ -93,7 +93,7 @@ internal fun mirrorDepth(available:Float,cover:Float,limit:Float)=
 // Record once, retaining the AndroidView's hardware display list. Both
 // draws reference the same video texture; no readback or second player.
 internal fun Modifier.mirrorSource(layer:GraphicsLayer)=drawWithContent {
-    layer.record { this@drawWithContent.drawContent() }
+    layer.record(androidx.compose.ui.unit.Density(density,fontScale),layoutDirection,IntSize(size.width.toInt(),size.height.toInt())) { this@drawWithContent.drawContent() }
     drawLayer(layer)
 }
 
@@ -121,7 +121,7 @@ internal fun Modifier.mirrorSource(layer:GraphicsLayer)=drawWithContent {
             val sy=rows/h
             node.compositingStrategy=androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
             node.renderEffect=if(modern) BlurEffect(radius*sx,radius*sy,TileMode.Clamp) else null
-            node.record(size=IntSize(w,rows)) {
+            node.record(androidx.compose.ui.unit.Density(density,fontScale),layoutDirection,IntSize(w,rows)) {
                 scale(sx,sy,Offset.Zero) { mirror() }
                 drawRect(Brush.verticalGradient(listOf(Color.Transparent,Color.Black),
                     startY=from*rows,endY=to*rows),blendMode=BlendMode.DstIn)

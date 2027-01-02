@@ -10,7 +10,7 @@ tap("Songs")
 wait_for("Sort songs")
 tap("First fixture")
 time.sleep(5)
-print(shell('logcat -b crash -d | tail -130'),flush=True)
+print(shell('logcat -b crash -d | head -50'),flush=True)
 print(shell('logcat -d -t 300 | grep -E "AndroidRuntime|FATAL|signal|Illegal" || true'),flush=True)
 for i in range(2):
     time.sleep(2)
