@@ -2272,7 +2272,6 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
     val upper=rememberGraphicsLayer()
     val lower=rememberGraphicsLayer()
     val effect=remember { BlurEffect(4f,4f,TileMode.Clamp) }
-    val upperEffect=remember { BlurEffect(6f,6f,TileMode.Clamp) }
     val fade=rememberGraphicsLayer()
     return drawWithContent {
         val w=size.width
@@ -2298,12 +2297,11 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
                 val pixels=IntSize((w/3).roundToInt().coerceAtLeast(1),(length/3).roundToInt().coerceAtLeast(1))
                 val sx=pixels.width/w
                 val sy=pixels.height/length
-                layer.renderEffect=if(top) upperEffect else effect
-                layer.alpha=if(top) amount else 1f
+                layer.renderEffect=effect
                 layer.compositingStrategy=androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
                 layer.record(Density(density,fontScale),layoutDirection,pixels) {
                     scale(sx,sy,Offset.Zero) { translate(top=-y) { drawLayer(source) } }
-                    drawRect(Brush.verticalGradient(listOf(Color.Black,Color.Transparent),a*sy,b*sy),
+                    drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha=if(top) amount else 1f),Color.Transparent),a*sy,b*sy),
                         blendMode=BlendMode.DstIn)
                 }
                 translate(top=y) { scale(1f/sx,1f/sy,Offset.Zero) { drawLayer(layer) } }
@@ -2313,8 +2311,8 @@ private fun Modifier.floatingChip(color:Color,progress:androidx.compose.runtime.
         }
         // Reproduce the parent gradient in local coordinates. Only the narrow
         // fade is masked, never the scrolling list or the header controls.
+        band(upper,true)
         if(amount>0f && upperHeight>=1f) {
-            band(upper,true)
             val center=Offset(48.dp.toPx(),42.dp.toPx()-(viewportHeight.toPx()-h))
             val radius=260.dp.toPx()
             fade.compositingStrategy=androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
