@@ -1,19 +1,10 @@
 package com.yohandeku.muse
 
 import android.graphics.Bitmap
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.drawscope.*
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.unit.dp
-import kotlin.math.ceil
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.unit.IntSize
@@ -84,72 +75,5 @@ internal fun ambientZones(pixels:IntArray,scaleX:Float,scaleY:Float):IntArray {
     }
     Canvas(Modifier.fillMaxSize()) {
         if(revision>0) drawImage(image,dstSize=IntSize(size.width.toInt(),size.height.toInt()),filterQuality=FilterQuality.Low)
-    }
-}
-
-
-internal fun mirrorDepth(available:Float,cover:Float,limit:Float)=
-    minOf(available,cover,limit).coerceAtLeast(0f)
-
-// Record once, retaining the AndroidView's hardware display list. Both
-// draws reference the same video texture; no readback or second player.
-internal fun Modifier.mirrorSource(layer:GraphicsLayer)=drawWithContent {
-    layer.record { this@drawWithContent.drawContent() }
-    drawLayer(layer)
-}
-
-@Composable internal fun ArtworkMirror(source:GraphicsLayer,coverHeight:androidx.compose.ui.unit.Dp,modifier:Modifier,
-    light:Boolean,strength:()->Float) {
-    val soft=rememberGraphicsLayer()
-    val diffuse=rememberGraphicsLayer()
-    val paper=if(light) Color.White else Color.Black
-    val modern=android.os.Build.VERSION.SDK_INT>=31
-    // Extend only the drawing area upward, preserving the controls' layout.
-    val feather=24.dp
-    Canvas(modifier.layout { measurable,c ->
-        val extra=feather.roundToPx()
-        val child=measurable.measure(c.copy(minHeight=c.maxHeight+extra,maxHeight=c.maxHeight+extra))
-        layout(child.width,c.maxHeight) { child.place(0,-extra) }
-    }.graphicsLayer {
-        alpha=strength().coerceIn(0f,1f)
-        compositingStrategy=CompositingStrategy.Offscreen
-        clip=true
-    }) {
-        val seam=coverHeight.roundToPx().toFloat()
-        val edge=feather.roundToPx().toFloat()
-        val h=size.height-edge
-        if(h<1f) return@Canvas
-        drawRect(paper)
-        // Blur both sides together before feathering into the original video.
-        fun DrawScope.mirror() {
-            clipRect(right=source.size.width.toFloat(),bottom=edge) { translate(top=edge-seam) { drawLayer(source) } }
-            translate(top=edge+seam) {
-                scale(1f,-1f,Offset.Zero) { drawLayer(source) }
-            }
-        }
-        fun DrawScope.pass(node:GraphicsLayer,step:Int,radius:Float,from:Float,to:Float) {
-            val w=ceil(size.width/step).toInt().coerceAtLeast(1)
-            val rows=ceil(size.height/step).toInt().coerceAtLeast(1)
-            val sx=w/size.width
-            val sy=rows/size.height
-            node.compositingStrategy=androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-            node.renderEffect=if(modern) BlurEffect(radius*sx,radius*sy,TileMode.Clamp) else null
-            node.record(androidx.compose.ui.unit.Density(density,fontScale),layoutDirection,IntSize(w,rows)) {
-                scale(sx,sy,Offset.Zero) { mirror() }
-                if(to>from) drawRect(Brush.verticalGradient(listOf(Color.Transparent,Color.Black),
-                    startY=(edge+from*h)*sy,endY=(edge+to*h)*sy),blendMode=BlendMode.DstIn)
-            }
-            scale(1f/sx,1f/sy,Offset.Zero) { drawLayer(node) }
-        }
-        pass(soft,if(modern) 2 else 5,6.dp.toPx(),0f,0f)
-        pass(diffuse,if(modern) 4 else 14,22.dp.toPx(),.08f,.58f)
-        drawRect(Brush.verticalGradient(
-            0f to paper.copy(alpha=0f),.15f to paper.copy(alpha=.34f),
-            .44f to paper.copy(alpha=.71f),.87f to paper,1f to paper,
-            startY=edge,endY=size.height))
-        drawRect(Brush.verticalGradient(
-            0f to Color.Transparent,.25f to Color.Black.copy(alpha=.16f),
-            .75f to Color.Black.copy(alpha=.84f),1f to Color.Black,
-            endY=edge),blendMode=BlendMode.DstIn)
     }
 }
